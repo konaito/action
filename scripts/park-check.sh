@@ -6,6 +6,8 @@
 #
 #   AC_URL=http://localhost:5291 scripts/park-check.sh [記録の置き場]
 #
+# 履歴が空の手元の状態から始める。前の回の会話や分けて置いた物が残っていると、件数の期待が合わないので、始める前に止まる。
+# そのときは vite を止め、.void/v3 を消して、起こし直してから流す。
 # 始める前に全部のコンテナを止め、終わったらコンテナを止める。1つでも外れたら終了コード 1
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -83,6 +85,8 @@ screen() {
 
 echo "## 止めてから起こす"
 stop_main
+had="$(api GET "history?limit=1" | jq -r .total)"
+[ "$had" = 0 ] || { echo "履歴が空でない（${had:-読めない}）。vite を止め、.void/v3 を消して、起こし直してから流す" >&2; exit 2; }
 start_main
 check "main が1台で動いている" "$(api GET status | jq -r .phase)" running
 

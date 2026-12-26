@@ -16,6 +16,7 @@
 | 外部の MCP の中継 | [mcp-gateway.md](mcp-gateway.md) | `scripts/mcp-gateway-check.sh` が PASS。claude が許した道具を呼べ、許していない道具は断られ、上流のトークンがコンテナに無い。本番は同じファイルの「本番」の表 |
 | OAuth でログインする外部の MCP | [mcp-oauth.md](mcp-oauth.md) | `scripts/mcp-oauth-check.sh` が PASS。画面の「つなぐ」からコンテナの中の道具の呼び出しまで通り、トークンがコンテナに無い |
 | 履歴と PR への続き | [history.md](history.md) | 止めた後に一覧から開いて頼むと、同じ PR にコミットが増える |
+| 動いていない repo を分けて置く | [parked-repos.md](parked-repos.md) | `scripts/park-check.sh` が「全部通った」。分けて置いた repo が、履歴の「開く」で元どおりに戻り、同じ会話に続きを送れる |
 | 1本の会話に見せる画面 | [joined-chat.md](joined-chat.md) | `scripts/chat-check.sh` が「全部通った」。本物のターンで、地の文が出て、「戻す」で元の会話に戻る |
 | repo ごとの環境変数 | [repo-env.md](repo-env.md) | `scripts/repo-env-check.sh` が全部 ok。needs-env で終えた run が、画面で値を保存した後に同じスレッドで続いて PR を出す |
 | No project から repo を選んで始める、戻す | [project-link.md](project-link.md) | `scripts/project-link-check.sh` が PASS。1文で別の repo の会話が始まり、戻すと対象が止まって元の会話だけが残る |
