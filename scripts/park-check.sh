@@ -115,11 +115,12 @@ git_state >"$W/git-before.txt"
 check "分ける前は、clone、worktree、記録2つ、残す clone がある" "$(present)" 11111
 
 echo "## 時刻を15日前に書き換え、止める"
+# t3 0.1.16 が MCP で返す updatedAt は、列の updated_at でなく payload_json の中の値である。両方を書き換える
 OLD="$(node -e 'console.log(new Date(Date.now() - 15 * 86400000).toISOString())')"
 ex "node -e '
   const { DatabaseSync } = require(\"node:sqlite\");
   const db = new DatabaseSync(\"$DB\", { timeout: 5000 });
-  const r = db.prepare(\"UPDATE orchestration_v2_projection_threads SET updated_at = ? WHERE thread_id = ?\").run(\"$OLD\", \"$T\");
+  const r = db.prepare(\"UPDATE orchestration_v2_projection_threads SET updated_at = ?, payload_json = json_set(payload_json, \x27$.updatedAt\x27, ?) WHERE thread_id = ?\").run(\"$OLD\", \"$OLD\", \"$T\");
   db.close(); console.log(r.changes);
 '" >"$W/aged.txt"
 check "会話の行を1つ書き換えた" "$(cat "$W/aged.txt")" 1
