@@ -32,7 +32,7 @@ function world(threads: Record<string, { days?: number; status?: string; row?: R
   t3.sent.length = 0;
   for (const [threadId, g] of Object.entries(threads)) {
     const at = new Date(now - (g.days ?? 20) * DAY).toISOString();
-    const t = { threadId, projectId: "p", title: threadId, status: g.status ?? "completed", createdAt: at, updatedAt: at, link: `https://yonabe.example.com/threads/e/${threadId}` };
+    const t = { threadId, projectId: "p", title: threadId, status: g.status ?? "completed", createdAt: at, updatedAt: at, link: `https://action.example.com/threads/e/${threadId}` };
     t3.list.push(t);
     t3.heads[threadId] = { ...t, branch: "main", worktreePath: null, ...g.row };
   }

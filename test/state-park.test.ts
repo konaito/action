@@ -10,7 +10,7 @@ const root = join(import.meta.dir, "..");
 // 1つの試験が git、tar、bun を何十回も起こす。amd64 をエミュレーションで動かす機械では、既定の5秒を超えた
 setDefaultTimeout(60_000);
 // git は worktree の場所を、symlink を解いた形で持つ。macOS の一時ディレクトリは symlink の下にある
-const dir = realpathSync(mkdtempSync(join(tmpdir(), "yonabe-park-")));
+const dir = realpathSync(mkdtempSync(join(tmpdir(), "action-park-")));
 afterAll(() => {
   Bun.spawnSync(["chmod", "-R", "u+rwx", dir]);
   rmSync(dir, { recursive: true, force: true });

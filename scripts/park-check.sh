@@ -13,8 +13,8 @@ cd "$(dirname "$0")/.."
 URL="${AC_URL:-http://localhost:5291}"
 case "$URL" in http://localhost:*|http://127.0.0.1:*) ;; *) echo "AC_URL は手元（http://localhost:<port>）にしてください: $URL" >&2; exit 2 ;; esac
 OUT="${1:-}"
-NAME="$(node -e 'try{console.log(require("./yonabe.config.json").name)}catch{console.log("yonabe")}')"
-W=$(mktemp -d); MODEL_PID=""; M=""; B="yonabe-park-$$"
+NAME="$(node -e 'try{console.log(require("./action.config.json").name)}catch{console.log("action")}')"
+W=$(mktemp -d); MODEL_PID=""; M=""; B="action-park-$$"
 HOME_IN=/home/node
 ROOT="$HOME_IN/work/octo/park-check"
 TREE="$HOME_IN/.t3/worktrees/park-check/a"
@@ -96,7 +96,7 @@ ex "set -e; cd ~; rm -rf srv/park-check.git src-park work/octo/park-check work/o
   mkdir -p src-park srv work/octo && cd src-park && git init -q -b main && echo '# park-check' > README.md && printf '.env\n' > .gitignore
   git add -A && git -c user.name=t -c user.email=t@example.com commit -qm init
   cd ~ && git clone -q --bare src-park srv/park-check.git && git clone -q srv/park-check.git work/octo/park-check && git clone -q srv/park-check.git work/octo/park-keep && rm -rf src-park
-  git -C $ROOT worktree add -q $TREE -b yonabe/a origin/main
+  git -C $ROOT worktree add -q $TREE -b action/a origin/main
   cd $TREE && echo changed >> README.md && echo note > note.txt && git add note.txt && git -c user.name=t -c user.email=t@example.com commit -qm local && printf 'KEY=example\n' > .env
   mkdir -p ~/.claude/projects/-home-node--t3-worktrees-park-check-a && echo '{\"type\":\"summary\"}' > ~/.claude/projects/-home-node--t3-worktrees-park-check-a/planted.jsonl
   t3 project add $ROOT >/dev/null; t3 project add ~/work/octo/park-keep >/dev/null"
