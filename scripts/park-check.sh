@@ -59,6 +59,7 @@ manifest() {
         [ -e \"\$p\" ] || { echo \"無い \$p\"; continue; }
         find \"\$p\" \\( -type f -o -type l \\) ! -name index -printf '%y %m %p\\n' | sort
         find \"\$p\" -type f ! -name index -print0 | sort -z | xargs -0 sha256sum
+        find \"\$p\" -type f -name '*.jsonl' -print0 | sort -z | xargs -0 -r wc -l
       done"
 }
 git_state() { ex "git -C $ROOT status --porcelain | tr '\n' ';'; echo -n ' | '; git -C $TREE status --porcelain | tr '\n' ';'; echo -n ' | '; git -C $TREE log --oneline -1 --format=%s; cat $TREE/.env"; }
@@ -114,6 +115,12 @@ T="$(ex "cd ~ && timeout 200 t3 thread start $ROOT 'Reply only: ok' --title 'par
 [ -n "$T" ] && [ "$T" != null ] || { echo "会話を作れない" >&2; exit 2; }
 check "会話が終わっている" "$(status_of)" completed
 check "Claude Code の記録が1つできた" "$(records)" 1
+
+echo "## 止めて起こしてから、分ける前の中身を控える"
+# T3 Code を止めると、Claude Code が記録に最後の行を書き足す。動いている間に控えた中身は、止めた後にまとめた物と合わない
+stop_main
+start_main
+check "14日たっていない repo は分けない" "$(events repo-parked | jq -c '[.[].repo]')" '[]'
 manifest >"$W/before.txt"
 git_state >"$W/git-before.txt"
 check "分ける前は、clone、worktree、記録2つ、残す clone がある" "$(present)" 11111
@@ -152,6 +159,17 @@ start_main
 check "clone、worktree、記録2つが無く、残す clone はある" "$(present)" 00001
 check "起動は分けて置いた物に触らない" "$(api GET status | jq -c '[.log[]|select(.event=="repo-unparked" or .event=="repo-park-redone" or .event=="repo-park-discarded")]')" '[]'
 check "t3 の一覧には、会話が残っている" "$(status_of)" completed
+
+echo "## 分けて置いた間に、T3 Code の画面でその会話を開く"
+TP="$(row | jq -r .threadPath)"
+ab open "$URL$TP" >/dev/null
+for _ in $(seq 60); do
+  said="$(printf '%s' "JSON.stringify([...document.querySelectorAll('[data-user-message-bubble]')].some((b) => b.textContent.includes('Reply only: ok')))" | ab eval --stdin | jq -r .)" || said=""
+  [ "$said" = true ] && break; sleep 2
+done
+ab screenshot "$W/t3-parked.png" >/dev/null || true
+check "T3 Code の画面には、前の会話の文が出る" "$said" true
+check "開いただけでは戻らない" "$(present)" 00001
 
 echo "## 置き先に物があると、戻さずに断る"
 ex "mkdir -p $ROOT && echo other > $ROOT/other.txt"

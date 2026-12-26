@@ -948,8 +948,8 @@ async function openParked(id) {
   const r = await api("history/open", json("POST", { threadId: id })).catch(() => null);
   const body = r ? await r.json().catch(() => ({})) : {};
   if (r && r.ok) { openT3(body.path || "/"); return; }
+  await loadHistory();
   fail("history-error", body.error || t("session_failed", { status: r ? r.status : 0 }));
-  loadHistory();
   refresh();
 }
 async function openSession(id, b, parked) {
