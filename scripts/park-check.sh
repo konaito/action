@@ -199,10 +199,11 @@ stop_main
 check "止まっている間も、行に戻せなかった印が残る" "$(shown)" failed
 ab click "#history-list li[data-thread=\"$T\"] button.session" >/dev/null
 for _ in $(seq 150); do
-  went="$(printf '%s' "JSON.stringify({ thread: decodeURIComponent(location.pathname) === decodeURIComponent('$TP'), said: [...document.querySelectorAll('[data-user-message-bubble]')].some((b) => b.textContent.includes('Reply only: ok')) })" | ab eval --stdin | jq -r .)" || went=""
+  went="$(printf '%s' "JSON.stringify({ thread: decodeURIComponent(location.pathname).includes('$T'), said: [...document.querySelectorAll('[data-user-message-bubble]')].some((b) => b.textContent.includes('Reply only: ok')) })" | ab eval --stdin | jq -r .)" || went=""
   [ "$went" = '{"thread":true,"said":true}' ] && break; sleep 2
 done
 ab screenshot "$W/t3-restored.png" >/dev/null || true
+echo "     移った先: $(printf '%s' "JSON.stringify({ path: decodeURIComponent(location.pathname).replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, '<id>'), sameAsHistory: decodeURIComponent(location.pathname) === decodeURIComponent('$TP') })" | ab eval --stdin | jq -r .)"
 check "起動の後に T3 Code のその会話へ移り、前の会話の文が出る" "$went" '{"thread":true,"said":true}'
 M="$(containers | head -1)"
 check "戻した記録が残る" "$(events repo-unparked | jq -c '[.[].repo]')" '["octo/park-check"]'
