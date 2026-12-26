@@ -1213,9 +1213,13 @@ class WorkspaceObject extends DurableObject<Env> {
       await this.failLink(id, msg("environment_not_found"));
       return;
     }
+    const target = { threadId: done.threadId, path };
     await this.kv.put(`linkBy:${done.threadId}`, [id]);
-    const ready = await this.patchLink(id, { target: { threadId: done.threadId, path }, state: "ready", step: "done", readyAt: Date.now() }, "starting");
-    if (!ready) return;
+    const ready = await this.patchLink(id, { target, state: "ready", step: "done", readyAt: Date.now() }, "starting");
+    if (!ready) {
+      await this.patchLink(id, { target }, "reverted");
+      return;
+    }
     await this.note("link-ready", { link: id, repo: l.repo, container: unit, ...this.took.get(id), ms: Date.now() - l.createdAt });
     this.took.delete(id);
     this.ctx.waitUntil(this.writeLinks());
@@ -1318,6 +1322,7 @@ class WorkspaceObject extends DurableObject<Env> {
    * 戻る先の main が止まっていれば起こす。枠が無ければ、台が止まり終えたとき（unitClosed）に起こす
    */
   private async retireUnit(l: StoredLink, unit: string) {
+    await this.writeLinks();
     const up = unit in (await this.fleet.units());
     const s = await this.session();
     const mainDown = !s || s.phase === "stopped";
