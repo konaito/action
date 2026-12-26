@@ -27,6 +27,18 @@ t3 の画面の新しい会話で No project を選び、「<repo の名前> の
   curl -s -X POST -H "origin: $B" -H 'content-type: application/json' -d '{"id":"<つなぎの id>"}' "$B/action/api/links/revert"
   ```
 
+- repo の選び方だけを本物のターンで見る（#9）。Anthropic に課金される。先に台を1つ動かして枠を埋めると、つなぎは `link_container_limit` で止まり、対象の会話も clone も起きない。選んだ repo は `link.repo` に残る。1文で20〜25秒
+
+  ```sh
+  scripts/cloud.sh repo <試験用の repo>     # 台を1つ動かして枠を埋める
+  AC_URL=http://localhost:5291 AC_SESSION=<名前> AC_PROFILE=<置き場> scripts/project-pick.sh '<文>' <証拠の置き場>
+  # {"calls":{"find":1,"start":1,"again":0,"refused":0,"readme":0,"create":0},"link":{"state":"failed","repo":"…","error":"link_container_limit"}, …}
+  ```
+
+  - 見るのは `calls`（`find`、`start`、`--again`、断られた `start`、README を見た回数、repo を作る命令）と `link.repo`。選ばなかった回は `link` が `null`
+  - 戻した後の依頼は、その会話を開いてから `AC_PICK_SAME=1` を付けて続けて送る。枠を空けておくと、`starting` になったつなぎは台本が戻す
+  - 証拠の置き場には、返事、道具の呼び出し、発言ごとの記録（`turn.json`）が残る。非公開の repo の名前が入るので、公開の場所に貼らない
+- 台を起こしている途中の戻しは、モデルを使わずに流せる（#9）。ターンが終わっている No project の会話の id を `thread` に入れ、入口のコンテナの `/tmp/agent-cloud/project-start/<数字>.json` に `{"repo","reason","thread","at"}` を `node` の持ち物で置く。`.tmp` で書いてから名前を変える。数秒でつなぎが `starting` になる。対象の会話まで起こせば、元のターンを使わずに、渡す文（最初の `user` の発言）と対象の動きだけを見られる
 - 所要は、`/action` の記録の `link-ready` に出る。`infoMs` は repo を確かめる、`waitMs` は元の会話のターンを待つ、`ms` は頼みから `ready` までの時間
 - 戻した後に見るもの。つなぎの `state` が `reverted`、`GET /action/api/links` の `hidden` から元の会話が消える、`GET /action/api/history` に元の会話だけが出る。止めたことは、コンテナの中に `T3CODE_THREAD_ID` がその id の claude が無いことで見る
 - 保存の前に落ちたとき。#96 より前に `main` で起こした対象の会話だけに当たる。いまの版では起こせないので、`test/links.test.ts` の `lostTargets` で見る。前の版での手順は次のとおり。元の会話を一度止めて起こし直し、退避に入れてから頼む。`ready` になったら、対象のターンが終わる前に自分のコンテナを `docker kill` し、`phase` が `stopped` になってから起こす。起動の直後に、`hidden` に元の会話が無く、`.link.error.code` が `link_target_lost` で、元の会話の道を開いても下書きへ飛ばされない。`/action` の記録に `link-target-lost` が出る
@@ -37,6 +49,8 @@ t3 の画面の新しい会話で No project を選び、「<repo の名前> の
 - 頼んだ直後に、台帳の記録に `link-starting` が `container: "chat-…"` 付きで出て、`scripts/cloud.sh status | jq .runContainers` が1になる
 - `ready` になった `target.path` は、その台の environmentId を含む。対象の画面の「前のやり取り」は、`main` を止めた後も出る
 - 戻すと、台が保存して止まり、`runContainers` が0に戻る。`main` を止めてから戻すと、`main` の会話の道に止まった台の画面（`data-unit-phase`）が出て、`main` が起きると読み込み直す
+- 戻した直後に、入口のコンテナの `/tmp/agent-cloud/project-links.json` の `back` に、元の会話の id と戻した repo が入る（#9）
+- 対象の会話が PR を出すと、台の見回りの後、`links?thread=<対象>` の `after.pr` に番号と URL が入り、「戻る」の確認（`.action-dialog`）の「残るもの」に出る
 - 台が1台動いていて枠が無いときに頼むと、`.link.error.code` が `link_container_limit` になり、元の会話に上限、内訳、空け方の文が出る。`main` で clone しないことは `test/isolated/link-units-flow.ts` で見る
 - `main` の t3 で Codex を有効にしてから止め（保存で台帳に写る）、次に始めた台の t3 の `~/.t3/userdata/settings.json` で `providerInstances.codex.enabled` が `true` になり、台の Settings の Providers でも有効になっている。run の台では有効にならない
 - 台帳の `unitRepo:chat-…` がつなぎの repo になり、private の試験用の repo でも台で clone できる。範囲の外の書き込みは secret-isolation.md のとおり 403 になる
@@ -52,6 +66,9 @@ t3 の画面の新しい会話で No project を選び、「<repo の名前> の
 - 候補の選び方を本物のターンで見るときは、Claude が非公開の repo を選んで clone することがある（#9 で5回。うち2回は頼んだものと違う repo だった）。選ばれたら `starting` のうちに `POST /action/api/links/revert` で戻す。依頼は読むだけにし、試験用の repo の外で書き込みが起きる依頼は送らない
 - `starting` のうちに戻しても、clone は済んでいることがある。#81 では、戻した repo が次の `find` で `already in the container` と出た。clone した repo は、手元の退避にも残る
 - つなぎは、元の会話のターンが終わった後に見えることがある（#81 で1回）。ターンの終わりで見張るのをやめると、`starting` のまま残る。終わった後も十数秒は `links?thread=` を読み、見えたら戻す
+- 対象のターンが動いている間に入力欄へ文を入れると、`Stop generation` のボタンが消える。ターンが動いていることは、台のコンテナのプロセス（`pgrep -f`）で見る
+- `/action/api/status` の `log` は新しい分だけを返す。`link-ready` と `saved` の時刻は、流れごとにすぐ控える
+- 台のコンテナを `docker exec` で0.15秒ごとに見続けると、台の起動が33秒から115秒に伸びた（#9 で1回）。起動の途中を狙うときも、見る間隔は1秒より短くしない
 - origin のヘッダが無い POST は 403
 - 対象の会話の id は `mcp:…` で、画面の道では `mcp%3A…` になる
 - `container/` の hook と `managed-settings.json` を変えたら、イメージから組み直す。`docker cp` で入れ替えるときは、root の持ち物にする
