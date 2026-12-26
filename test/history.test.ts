@@ -1,9 +1,10 @@
 // 履歴の決まり。一覧の控え、絞り込みと検索、PR からセッションを探す、続きの依頼の文、順番、worktree の片付け
 import { expect, test } from "bun:test";
 import type { Feedback } from "../lib/github";
-import { changed, feedbackPrompt, filterSessions, findByPr, hasFeedback, IDLE_WORKTREE_MS, idleWorktrees, ingest, listThreads, matches, parseText, prPreamble, prunable, readThreads, refuseOpen, sessionOf, stateOf, syncedSessions, textPrompt, toRead, type RunLink, type Session, type T3Thread, type ThreadList } from "../lib/history";
+import { changed, feedbackPrompt, filterSessions, findByPr, hasFeedback, IDLE_WORKTREE_MS, idleWorktrees, ingest, listThreads, matches, parseText, prPreamble, prunable, readThreads, refuseOpen, sessionOf, sessionsView, stateOf, syncedSessions, textPrompt, toRead, type RunLink, type Session, type T3Thread, type ThreadList } from "../lib/history";
 import { classifyFailure, nextStep, pickNext, type Run, type ThreadView } from "../lib/runs";
 import { readLimits } from "../lib/limits";
+import { PERSON_SCOPE } from "../lib/token-scope";
 
 const now = Date.UTC(2026, 11, 16, 3);
 const session = (p: Partial<Session> = {}): Session => ({
@@ -320,6 +321,17 @@ test("settledAt の無い前の版の行は、t3 の一覧が前と同じでも1
   expect(sync(listed([same]), byId(...first))).toEqual([]);
 });
 
+test("root の無い前の版の行は、t3 の一覧が前と同じでも1回だけ書き直し、プロジェクトの根を入れる。長く動いていない行にも付く（#3）", () => {
+  const before = session({ threadId: "a", pr: null, updatedAt: now - 30 * DAY });
+  const same = { threadId: "a", projectId: "p", title: before.title, status: before.status, createdAt: iso(before.createdAt), updatedAt: iso(before.updatedAt), link: `https://x.example.com${before.threadPath}` };
+  const withRoots = { ...listed([same]), roots: { p: "/home/node/work/octo/app" } };
+  const first = sync(withRoots, byId(before));
+  expect(first).toEqual([{ ...before, root: "/home/node/work/octo/app" }]);
+  expect(sync(withRoots, byId(...first))).toEqual([]);
+  expect(sync(listed([same]), byId(...first))).toEqual([]);
+  expect(sessionsView(first, { repo: null, state: null, q: null, limit: 10 }, PERSON_SCOPE).sessions.map((s) => "root" in s)).toEqual([false]);
+});
+
 test("一覧と前の控えから、書き直す行だけを返す。一覧を最後まで読めたときだけ、見えなくなった行に印を付ける", () => {
   const a = session({ threadId: "a" });
   const b = session({ threadId: "b" });
@@ -355,8 +367,8 @@ test("一覧の取り方。子のスレッドは入れず、続きがあれば�
   const call = async (tool: string) =>
     tool === "t3_thread_list"
       ? { threads: [{ threadId: "a", projectId: "p" }, { threadId: "child", parentThreadId: "a" }, null], nextCursor: "c" }
-      : { projects: [{ id: "p", repositoryIdentity: { provider: "github", owner: "octo", name: "app" } }, { id: "q", repositoryIdentity: null }] };
-  expect(await listThreads(call)).toEqual({ threads: [{ threadId: "a", projectId: "p" }], repos: { p: "octo/app", q: null }, complete: false });
+      : { projects: [{ id: "p", workspaceRoot: "/home/node/work/octo/app", repositoryIdentity: { provider: "github", owner: "octo", name: "app" } }, { id: "q", repositoryIdentity: null }] };
+  expect(await listThreads(call)).toEqual({ threads: [{ threadId: "a", projectId: "p" }], repos: { p: "octo/app", q: null }, complete: false, roots: { p: "/home/node/work/octo/app" } });
   const reads = await readThreads(async (_t, args) => (args.threadId === "bad" ? Promise.reject(new Error("x")) : { thread: { threadId: args.threadId, branch: "b" } }), ["ok", "bad"]);
   expect(reads).toEqual({ ok: { threadId: "ok", branch: "b" } });
 });

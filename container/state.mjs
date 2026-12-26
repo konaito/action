@@ -64,7 +64,7 @@ const IV = 12;
 const TAG = 16;
 
 const out = (v) => process.stdout.write(JSON.stringify(v) + "\n");
-const key = () => {
+export const key = () => {
   const k = Buffer.from(process.env.AGENT_CLOUD_BACKUP_KEY ?? "", "base64");
   delete process.env.AGENT_CLOUD_BACKUP_KEY;
   if (k.length !== 32) throw new Error("AGENT_CLOUD_BACKUP_KEY must be 32 bytes in base64");
@@ -235,7 +235,7 @@ function tar(args, stdio) {
  * 持ち主の権限が dir（file があればファイルは file）に足りないものへ足し、元に戻す関数を返す。exec は root の capability を
  * 持たないので（lib/exec-caps.ts）、会話が chmod 000 にしたものは、足さないと読めない。開けたディレクトリの中も見るため、無くなるまで探す
  */
-function loosen(paths, dir, file) {
+export function loosen(paths, dir, file) {
   const changed = [];
   const lacks = (type, bits) => ["-type", type, "!", "-perm", `-${bits.toString(8)}`];
   const tests = ["(", ...lacks("d", dir), ...(file ? ["-o", ...lacks("f", file)] : []), ")", "-printf", "%y %m %p\\0"];
@@ -295,7 +295,7 @@ async function save(live, withClaudeConfig) {
   return { path: `${RUN}/save.bin`, size: statSync(`${RUN}/save.bin`).size, ms: Date.now() - t0, live };
 }
 
-async function packTo(args, file, secret, paths) {
+export async function packTo(args, file, secret, paths) {
   const pack = async () => {
     const { p, done } = tar(args, ["ignore", "pipe", "pipe"]);
     const iv = randomBytes(IV);
@@ -321,8 +321,8 @@ async function packTo(args, file, secret, paths) {
 }
 
 const READ_SIZE = 1024 * 1024;
-/** 最後の認証タグまで確かめてから、中身を HOME に展開する関数を返す。途中で切れたものや書き換えられたものは、展開する前にここで例外になる */
-async function checkSealed(file) {
+/** 最後の認証タグまで確かめてから、中身を into に展開する関数を返す。途中で切れたものや書き換えられたものは、展開する前にここで例外になる */
+export async function checkSealed(file, into = HOME) {
   const t0 = Date.now();
   const size = statSync(file).size;
   if (size <= IV + TAG) throw new Error("the backup file is too short");
@@ -339,7 +339,7 @@ async function checkSealed(file) {
   for await (const chunk of sealed()) check.update(chunk);
   check.final();
   const unpack = async () => {
-    const { p, done } = tar(["-xf", "-", "-C", HOME], ["pipe", "ignore", "pipe"]);
+    const { p, done } = tar(["-xf", "-", "-C", into], ["pipe", "ignore", "pipe"]);
     // p.stdin を pipeline に渡さない。tar が全部読んで先に終わると、node が stdin を閉じ、正しい退避でも「Premature close」で落ちることがある
     p.stdin.on("error", () => {});
     const feed = pipeline(sealed(), decipher(), createZstdDecompress(), async (plain) => {

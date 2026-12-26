@@ -39,6 +39,10 @@ export type Session = {
   prCheckedAt?: number;
   /** この会話を持つ台の id。入口の台（main）の行と、この項目より前に書いた行には無い */
   container?: string;
+  /** t3 のプロジェクトの根の場所。t3 が返さなかった会話と、この項目より前に書いた行には無い（#3） */
+  root?: string;
+  /** プロジェクトを退避から分けて置いてある（lib/parked.ts）。一覧の答えにだけ付け、控えには書かない。error は最後に戻せなかった理由 */
+  parked?: { error: Text | null };
 };
 
 // lib/container の MAIN_CONTAINER と同じ値。lib/container を読むと、client/ の型の確かめに Workers の型が混ざる
@@ -73,8 +77,9 @@ const ms = (s: string | undefined, fallback: number) => {
 const prState = (s: string | undefined): PullState => (s === "merged" ? "merged" : s === "closed" ? "closed" : "open");
 
 /** t3 のスレッドと前の控えから、新しい控え。PR は t3 が紐づけたもののうち、同じ repo の一番新しいもの */
-export function sessionOf(t: T3Thread, repoOf: (projectId: string) => string | null, prev: Session | undefined, now: number): Session {
+export function sessionOf(t: T3Thread, repoOf: (projectId: string) => string | null, prev: Session | undefined, now: number, rootOf?: (projectId: string) => string | undefined): Session {
   const repo = (t.projectId ? repoOf(t.projectId) : null) ?? prev?.repo ?? null;
+  const root = (t.projectId ? rootOf?.(t.projectId) : undefined) ?? prev?.root;
   let threadPath = prev?.threadPath ?? null;
   if (t.link) {
     try {
@@ -113,6 +118,7 @@ export function sessionOf(t: T3Thread, repoOf: (projectId: string) => string | n
     ...(still && prev.worktreeIdle ? { worktreeIdle: prev.worktreeIdle } : {}),
     ...(settledAt !== undefined && Number.isFinite(settledAt) ? { settledAt } : {}),
     ...(prev?.prCheckedAt ? { prCheckedAt: prev.prCheckedAt } : {}),
+    ...(root ? { root } : {}),
   };
 }
 
@@ -122,7 +128,7 @@ export const changed = (a: Session | undefined, b: Session) => !a || JSON.string
 // ---- 見回り。1台の t3 の一覧を控えに突き合わせる
 
 /** 1台の t3 が返した一覧。complete は、続きが無く最後まで読めたとき */
-export type T3List = { threads: T3Thread[]; repos: Record<string, string | null>; complete: boolean };
+export type T3List = { threads: T3Thread[]; repos: Record<string, string | null>; complete: boolean; roots?: Record<string, string> };
 export type ThreadList = T3List & { container: string };
 /** t3_thread_list に頼む数。台が送ってきた一覧もこの数で切る */
 const LIST_MAX = 1000;
@@ -133,14 +139,16 @@ export type RunLink = { id: string; issue: number; kind?: string; state: string;
 export async function listThreads(call: T3Call): Promise<T3List> {
   const list = (await call("t3_thread_list", { allProjects: true, limit: LIST_MAX })) as { threads?: T3Thread[]; nextCursor?: string | null };
   const projects = (await call("t3_project_list", { limit: 500 })) as {
-    projects?: { id: string; repositoryIdentity?: { provider?: string; owner?: string; name?: string } | null }[];
+    projects?: { id: string; workspaceRoot?: string; repositoryIdentity?: { provider?: string; owner?: string; name?: string } | null }[];
   };
   const repos: Record<string, string | null> = {};
+  const roots: Record<string, string> = {};
   for (const p of projects.projects ?? []) {
     const id = p.repositoryIdentity;
     repos[p.id] = id?.provider === "github" && id.owner && id.name ? `${id.owner}/${id.name}` : null;
+    if (typeof p.workspaceRoot === "string" && p.workspaceRoot) roots[p.id] = p.workspaceRoot;
   }
-  return { threads: (list.threads ?? []).filter((t) => t?.threadId && !t.parentThreadId), repos, complete: !list.nextCursor };
+  return { threads: (list.threads ?? []).filter((t) => t?.threadId && !t.parentThreadId), repos, complete: !list.nextCursor, roots };
 }
 
 /** ブランチと worktree は一覧に無いので、1件ずつ読む。読めなかったものは入れない */
@@ -153,7 +161,7 @@ export async function readThreads(call: T3Call, ids: string[]): Promise<Record<s
   return out;
 }
 
-const fromList = (t: T3Thread, list: ThreadList, prev: Session | undefined, now: number) => sessionOf(t, (id) => list.repos[id] ?? null, prev, now);
+const fromList = (t: T3Thread, list: ThreadList, prev: Session | undefined, now: number) => sessionOf(t, (id) => list.repos[id] ?? null, prev, now, (id) => list.roots?.[id]);
 /** 別の台の行は、その台が消えた印を付けるまで動かさない。2台が同じ会話を名乗っても、毎回の見回りで行を書き換え合わない */
 const claims = (container: string, p: Session | undefined) => !p || p.gone === true || ownerOf(p) === container;
 
@@ -251,7 +259,7 @@ export function filterSessions(list: Session[], q: HistoryQuery): Session[] {
 export function sessionsView(list: Session[], q: HistoryQuery, scope: TokenScope) {
   const seen = list.filter((s) => !refuseSession(scope, s.repo));
   return {
-    sessions: filterSessions(seen, q).map(({ prCheckedAt: _c, ...x }) => x),
+    sessions: filterSessions(seen, q).map(({ prCheckedAt: _c, root: _r, ...x }) => x),
     total: seen.length,
     repos: [...new Set(seen.flatMap((s) => (s.repo ? [s.repo] : [])))].sort(),
   };
@@ -376,6 +384,7 @@ export function prunable(s: Session, busy: Set<string>): boolean {
 export const IDLE_WORKTREE_MS = 14 * 24 * 3_600_000;
 /** t3 0.1.16 のスレッドの状態のうち、ターンが終わっているもの。知らない状態は動いているかもしれないので入れない */
 const ENDED = new Set(["idle", "completed", "interrupted", "failed", "cancelled", "rolled_back"]);
+export const ended = (s: Pick<Session, "status">) => ENDED.has(s.status);
 
 /**
  * 会話が最後に動いた時刻。t3 0.1.16 は、動かない会話を自動で Settled にするとき（既定は7日後）に updatedAt を今の時刻に進め、

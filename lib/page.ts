@@ -928,7 +928,8 @@ function sessionItem(x) {
   const meta = document.createElement("small");
   meta.append(badge, [x.repo, x.branch, x.pr ? "PR #" + x.pr.number : null, t("history_updated", { time: time(x.updatedAt) })].filter(Boolean).join(t("dot")));
   b.append(title, meta);
-  const notes = [x.gone ? t("history_gone") : null, x.error, x.worktreeRemoved ? t("history_removed") : null, x.pr && x.pr.state !== "open" && !x.gone ? t("history_ended") : null].filter(Boolean);
+  if (x.parked) li.dataset.parked = x.parked.error ? "failed" : "true";
+  const notes = [x.gone ? t("history_gone") : null, x.error, x.parked ? t("history_parked") : null, x.parked ? x.parked.error : null, x.worktreeRemoved && !x.parked ? t("history_removed") : null, x.pr && x.pr.state !== "open" && !x.gone ? t("history_ended") : null].filter(Boolean);
   for (const n of notes) { const p = document.createElement("small"); p.textContent = n; b.append(p); }
   b.onclick = () => openSession(x.threadId, b);
   li.append(b);

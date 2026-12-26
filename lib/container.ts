@@ -12,6 +12,7 @@ import { archiveFailure, type Head, saysNoThread } from "./links";
 import { managedMcp } from "./mcp-servers";
 import { settingsManagedMcp } from "./settings-chat";
 import { AppError, msg, textOf } from "./messages";
+import type { Looked, Packed, Unpacked } from "./parked";
 import type { ThreadCopy } from "./transcript";
 import { askedOf, holdingTasks, type Asked } from "./runs";
 import { isT3Providers, T3_DEFAULTS_ARGV, T3_DEFAULTS_SCRIPT, T3_PROVIDERS_ARGV, T3_PROVIDERS_SCRIPT, T3_SETTINGS, type T3Providers } from "./t3-settings";
@@ -26,6 +27,8 @@ const OPTIONS = { enableInternet: true, inactivityTimeoutMs: 5 * 60_000 } as con
 
 const DIR = "/tmp/agent-cloud";
 export const SAVE_FILE = `${DIR}/save.bin`;
+const PARK_FILE = `${DIR}/park.bin`;
+const PARK_IN = `${DIR}/park-in.bin`;
 const RESTORE_FILE = `${DIR}/restore.bin`;
 const CLAUDE_CONFIG_FILE = `${DIR}/claude-config.bin`;
 const CLAUDE_CONFIG_IN = `${DIR}/claude-config-in.bin`;
@@ -387,6 +390,17 @@ export function containerOf(id: string) {
   /** worktree に残るもの。kept は、origin の base より進んだコミットがあるか、同じ名前のブランチを push したとき。読むだけ */
   const worktreeLeft = (path: string, branch: string, base: string) => state<{ kept: boolean; changes: boolean }>(["left", path, branch, base], 30_000);
 
+  // ---- main の退避から分けて置く repo（lib/parked.ts、container/park.mjs）。鍵を渡す pack と restore は、repo の git を流さない
+  const park = async <T>(args: string[], timeoutMs: number, env?: Record<string, string>) => (await tool("park.mjs", args, timeoutMs, env)) as T;
+  const parkLook = (root: string) => park<Looked>(["look", root], 60_000);
+  const parkPack = (key: string, paths: string[]) => park<Packed>(["pack", ...paths], 300_000, { AGENT_CLOUD_BACKUP_KEY: key });
+  const readParked = () => readFile(PARK_FILE);
+  const parkDrop = (paths: string[]) => park<{ dropped: number; missing: number }>(["drop", ...paths], 120_000);
+  async function parkRestore(body: ReadableStream<Uint8Array>, key: string, paths: string[]) {
+    await (await openSandbox()).files.writeFile(PARK_IN, body);
+    return park<Unpacked>(["restore", ...paths], 600_000, { AGENT_CLOUD_BACKUP_KEY: key });
+  }
+
   /** t3 の MCP を読むだけのトークン。subject が mcp-client でないと /mcp は受けない */
   const issueMcpToken = async () =>
     (await run(["t3", "auth", "session", "issue", "--subject", "mcp-client", "--scope", "orchestration:read", "--ttl", "30d", "--label", "yonabe-runs", "--token-only"], { timeoutMs: 120_000, hide: "t3Token" })).trim();
@@ -597,6 +611,11 @@ export function containerOf(id: string) {
     writeRunFiles,
     pruneWorktree,
     worktreeLeft,
+    parkLook,
+    parkPack,
+    readParked,
+    parkDrop,
+    parkRestore,
     issueMcpToken,
     mcpTool,
     readThread,

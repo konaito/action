@@ -258,6 +258,10 @@ export class Box {
       failActiveRuns: none,
       syncSessions: () => this.syncSessions(),
       pruneWorktrees: none,
+      reconcileParked: async () => false,
+      unparkWanted: none,
+      parkIdle: none,
+      sweepParked: none,
     };
   }
 

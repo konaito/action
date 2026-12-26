@@ -1,6 +1,7 @@
 // Durable Object と /api/runs の routes を、偽のストレージ、コンテナ、GitHub の上で動かす土台。
 // mock.module は同じプロセスの試験の全部に効くので、test/runs-flow.test.ts が別のプロセスで流す
 import { mock } from "bun:test";
+import { createHash } from "node:crypto";
 import { Hono } from "hono";
 import { seal } from "../../lib/crypto";
 
@@ -21,6 +22,13 @@ export const t3 = {
 };
 /** 偽の state.mjs prune。reply が無い worktree は消せたことにする */
 export const pruned = { calls: [] as string[], reply: {} as Record<string, unknown> };
+/**
+ * 偽の container/park.mjs と、偽のホーム（パスから中身への表）。looks は look の答えで、命令は calls に順に残る。
+ * fail に命令の名前を入れると、その命令が終了コード1で落ちる
+ */
+export const parks = { home: new Map<string, string>(), looks: {} as Record<string, unknown>, calls: [] as string[], fail: new Set<string>(), file: new Uint8Array(), incoming: new Uint8Array() };
+/** 偽の R2。failPut は書き込みを落とし、tamper は読み戻す中身を1バイト変え、missing は読み出しを null にする */
+export const r2 = { objects: new Map<string, Uint8Array>(), failPut: false, tamper: false, missing: false };
 export const comments: string[] = [];
 /** 偽の container/task.mjs の read が返す状態 */
 export const task = { seen: { state: "running", exitCode: null, signal: null, timedOut: false, stopped: false, lost: false, spawnError: null, bytes: 0, tail: "", startedAt: 1, endedAt: null } as Record<string, unknown> };
@@ -31,6 +39,7 @@ const store = new Map<string, unknown>();
 export const keys = () => [...store.keys()];
 export const stored = (key: string) => structuredClone(store.get(key));
 export const put = (key: string, v: unknown) => void store.set(key, structuredClone(v));
+export const remove = (key: string) => void store.delete(key);
 const storage = {
   get: async (k: string | string[]) => (Array.isArray(k) ? new Map(k.filter((x) => store.has(x)).map((x) => [x, stored(x)])) : stored(k)),
   put: async (k: string, v: unknown) => put(k, v),
@@ -42,9 +51,41 @@ const storage = {
 };
 
 const bytes = (s: string) => new TextEncoder().encode(s).buffer;
+const sha256 = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
+const readAll = async (s: ReadableStream<Uint8Array>) => new Uint8Array(await new Response(s).arrayBuffer());
+function park(argv: string[]): unknown {
+  const at = argv.indexOf("/opt/agent-cloud/park.mjs");
+  const [cmd, ...args] = argv.slice(at + 1);
+  parks.calls.push(cmd === "look" ? `look ${args[0]}` : cmd);
+  if (parks.fail.has(cmd)) return null;
+  if (cmd === "look") return parks.looks[args[0]] ?? { ok: false, reason: "missing" };
+  if (cmd === "pack") {
+    parks.file = new TextEncoder().encode(JSON.stringify(args.map((p) => [p, parks.home.get(p)])));
+    return { ok: true, path: "/tmp/agent-cloud/park.bin", size: parks.file.length, sha256: sha256(parks.file), ms: 1, paths: args, bytes: 100 };
+  }
+  if (cmd === "drop") {
+    const dropped = args.filter((p) => parks.home.delete(p)).length;
+    return { dropped, missing: args.length - dropped };
+  }
+  let files: [string, string][];
+  try {
+    files = JSON.parse(new TextDecoder().decode(parks.incoming));
+  } catch {
+    return null;
+  }
+  const taken = args.find((p) => parks.home.has(p));
+  if (taken) return { ok: false, reason: "exists", path: taken };
+  for (const [p, v] of files) parks.home.set(p, v);
+  return { ok: true, ms: 1, checkMs: 1, size: parks.incoming.length };
+}
 async function exec(argv: string[]) {
   const line = argv.join(" ");
   let out = "{}";
+  if (line.includes("park.mjs")) {
+    const r = park(argv);
+    if (r === null) return { exitCode: 1, stdout: new ArrayBuffer(0), stderr: bytes("the parked repository could not be handled") };
+    return { exitCode: 0, stdout: bytes(JSON.stringify(r)), stderr: new ArrayBuffer(0) };
+  }
   if (line.includes("github.mjs open")) out = JSON.stringify({ path: "/home/node/work/octo/app", cloned: false, added: false });
   else if (line.includes("t3 thread start")) out = JSON.stringify({ threadId: `mcp:${++t3.threads}`, projectId: "p", runId: "run:1" });
   else if (line.includes("t3 thread send")) t3.sent.push(argv.at(-2)!);
@@ -81,8 +122,48 @@ let instance: unknown;
 let Workspace: new (ctx: unknown, env: unknown) => unknown;
 mock.module("cloudflare:workers", () => ({ DurableObject: class { constructor(readonly ctx: unknown, readonly env: unknown) {} } }));
 mock.module("void/durable", () => ({ defineDurableObject: (d: { class: typeof Workspace }) => ((Workspace = d.class), { get: () => instance }) }));
-mock.module("void/storage", () => ({ createStorage: () => ({}) }));
-mock.module("void/sandbox", () => ({ VoidPlatformSandbox: class {}, getSandbox: async () => ({ running: async () => true, run: exec, fetch: (_port: number, req: Request) => mcp(req), files: { writeFile: async () => {} } }) }));
+// Workers にだけある口。bun には無いので、同じ動きのものを置く
+Object.assign(globalThis, {
+  FixedLengthStream: class extends TransformStream<Uint8Array, Uint8Array> {
+    constructor(_length: number) {
+      super();
+    }
+  },
+});
+Object.assign(crypto, {
+  DigestStream: class extends WritableStream<Uint8Array> {
+    digest: Promise<ArrayBuffer>;
+    constructor() {
+      const h = createHash("sha256");
+      let done!: (v: ArrayBuffer) => void;
+      super({ write: (c) => void h.update(c), close: () => done(new Uint8Array(h.digest()).buffer as ArrayBuffer) });
+      this.digest = new Promise((ok) => (done = ok));
+    }
+  },
+});
+const bucket = {
+  put: async (k: string, body: ReadableStream<Uint8Array>) => {
+    const b = await readAll(body);
+    if (r2.failPut) throw new Error("r2 put failed");
+    r2.objects.set(k, b);
+    return { size: b.length };
+  },
+  get: async (k: string) => {
+    const b = r2.objects.get(k);
+    if (!b || r2.missing) return null;
+    const out = r2.tamper ? b.map((x, i) => (i === 0 ? x ^ 1 : x)) : b;
+    return { size: out.length, body: new Blob([out as Uint8Array<ArrayBuffer>]).stream() };
+  },
+  delete: async (k: string) => void r2.objects.delete(k),
+};
+const files = {
+  writeFile: async (path: string, body: unknown) => {
+    if (path.endsWith("/park-in.bin")) parks.incoming = await readAll(body as ReadableStream<Uint8Array>);
+  },
+  readFile: async (path: string) => ({ body: path.endsWith("/park.bin") ? (new Blob([parks.file as Uint8Array<ArrayBuffer>]).stream() as ReadableStream<Uint8Array>) : null }),
+};
+mock.module("void/storage", () => ({ createStorage: () => bucket }));
+mock.module("void/sandbox", () => ({ VoidPlatformSandbox: class {}, getSandbox: async () => ({ running: async () => true, run: exec, fetch: (_port: number, req: Request) => mcp(req), files }) }));
 
 const api: Record<string, unknown> = {
   "/repos/octo/app": { full_name: "octo/app", private: true, default_branch: "main", archived: false },

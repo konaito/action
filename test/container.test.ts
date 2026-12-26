@@ -73,6 +73,8 @@ test("Worker の命令は capability を外して流す。残すのは、ここ�
     applyClaudeConfig: "values",
     applyGitHub: "values",
     putRepoEnv: "values",
+    parkPack: "values",
+    parkRestore: "values",
     issueBearer: "t3Token",
     issueMcpToken: "t3Token",
   });

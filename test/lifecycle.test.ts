@@ -190,6 +190,7 @@ test("main の起動と停止が台帳に頼むことの順は変えない", asy
     const boot = calls.filter((c) => c.startsWith("ledger."));
     expect(boot).toEqual([
       "ledger.limits",
+      "ledger.reconcileParked",
       "ledger.rewriteRunFiles",
       "ledger.applyGitHub",
       "ledger.applyMcp",
@@ -199,13 +200,15 @@ test("main の起動と停止が台帳に頼むことの順は変えない", asy
       "ledger.note",
       "ledger.writeLinks",
       "ledger.writeClues",
+      "ledger.unparkWanted",
       "ledger.canStartRun",
       "ledger.activeLinks",
     ]);
     calls = [];
     await life.stop();
     await alarm();
-    expect(calls.filter((c) => c.startsWith("ledger."))).toEqual(["ledger.syncSessions", "ledger.note", "ledger.failActiveRuns", "ledger.activeLinks", "ledger.note"]);
+    expect(calls.filter((c) => c.startsWith("ledger."))).toEqual(["ledger.syncSessions", "ledger.parkIdle", "ledger.note", "ledger.sweepParked", "ledger.failActiveRuns", "ledger.activeLinks", "ledger.note"]);
+    expect(calls.slice(calls.indexOf("stopT3"), calls.indexOf("save") + 1)).toEqual(["stopT3", "ledger.parkIdle", "save"]);
   } finally {
     Date.now = realNow;
   }
