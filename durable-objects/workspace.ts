@@ -1322,13 +1322,12 @@ class WorkspaceObject extends DurableObject<Env> {
    * 戻る先の main が止まっていれば起こす。枠が無ければ、台が止まり終えたとき（unitClosed）に起こす
    */
   private async retireUnit(l: StoredLink, unit: string) {
-    await this.writeLinks();
     const up = unit in (await this.fleet.units());
     const s = await this.session();
     const mainDown = !s || s.phase === "stopped";
     if (mainDown && up) await this.kv.put("entryAfter", { unit, at: Date.now() } satisfies EntryAfter);
     if (up) await this.fleet.stop(unit, "user");
-    if (!mainDown) return;
+    if (!mainDown) return void (await this.writeLinks());
     const r = await this.start(false);
     if (r.ok) {
       await this.kv.delete("entryAfter");

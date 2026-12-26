@@ -27,7 +27,7 @@ t3 の画面の新しい会話で No project を選び、「<repo の名前> の
   curl -s -X POST -H "origin: $B" -H 'content-type: application/json' -d '{"id":"<つなぎの id>"}' "$B/action/api/links/revert"
   ```
 
-- repo の選び方だけを本物のターンで見る（#9）。Anthropic に課金される。先に台を1つ動かして枠を埋めると、つなぎは `link_container_limit` で止まり、対象の会話も clone も起きない。選んだ repo は `link.repo` に残る。1文で20〜25秒
+- repo の選び方だけを本物のターンで見る（#9）。Anthropic に課金される。先に台を1つ動かして枠を埋めると、つなぎは `link_container_limit` で止まり、対象の会話も clone も起きない。選んだ repo は `link.repo` に残る。#9 では1文で10〜25秒だった
 
   ```sh
   scripts/cloud.sh repo <試験用の repo>     # 台を1つ動かして枠を埋める
@@ -68,7 +68,7 @@ t3 の画面の新しい会話で No project を選び、「<repo の名前> の
 - つなぎは、元の会話のターンが終わった後に見えることがある（#81 で1回）。ターンの終わりで見張るのをやめると、`starting` のまま残る。終わった後も十数秒は `links?thread=` を読み、見えたら戻す
 - 対象のターンが動いている間に入力欄へ文を入れると、`Stop generation` のボタンが消える。ターンが動いていることは、台のコンテナのプロセス（`pgrep -f`）で見る
 - `/action/api/status` の `log` は新しい分だけを返す。`link-ready` と `saved` の時刻は、流れごとにすぐ控える
-- 台のコンテナを `docker exec` で0.15秒ごとに見続けると、台の起動が33秒から115秒に伸びた（#9 で1回）。起動の途中を狙うときも、見る間隔は1秒より短くしない
+- 台の起動は、ふだん33〜35秒で、74秒と115秒の回があった（#9。115秒の回は、台のコンテナを `docker exec` で0.15秒ごとに見ていた。74秒の回は見ていなかった。原因は調べていない）。起動を待つ上限は長めに取る
 - origin のヘッダが無い POST は 403
 - 対象の会話の id は `mcp:…` で、画面の道では `mcp%3A…` になる
 - `container/` の hook と `managed-settings.json` を変えたら、イメージから組み直す。`docker cp` で入れ替えるときは、root の持ち物にする
