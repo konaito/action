@@ -3,7 +3,7 @@ import { beforeEach, expect, setSystemTime, test } from "bun:test";
 import type { Session } from "../../lib/history";
 import { codeOf } from "../../lib/messages";
 import type { Parked } from "../../lib/parked";
-import { call, keys, logs, parks, pruned, put, r2, remove, stored, t3, workspace } from "./world";
+import { call, keys, logs, opens, parks, pruned, put, r2, remove, stored, t3, workspace } from "./world";
 
 type Ledger = {
   syncSessions(): Promise<void>;
@@ -47,10 +47,18 @@ async function stopAndPark(session = "s") {
 const ended = (id: string, threadId: string) =>
   put(`run:${id}`, { id, repo: "octo/app", issue: 1, title: "t", source: null, model: null, state: "done", createdAt: 1, updatedAt: 1, branch: "b", base: "main", threadId, turns: 1, answered: 0, nudged: 0, retries: 0, tokenId: "t_1" });
 
+/** 専用の台の枠は埋めてあるので、受けた run は並ぶ。それを、前の版が main に並べた run の形にする（#96）。main の見回りが repo を開いて始める */
+async function queuedOnMain() {
+  const { id } = (await call("POST", "/api/runs", { repo: "octo/app", issue: 7 })).body.run as { id: string };
+  put(`run:${id}`, { ...(stored(`run:${id}`) as object), container: undefined });
+  return id;
+}
+
 beforeEach(() => {
   setSystemTime(now);
   parks.home.clear();
   parks.calls.length = 0;
+  opens.length = 0;
   parks.fail.clear();
   r2.objects.clear();
   Object.assign(r2, { failPut: false, tamper: false, missing: false });
@@ -168,6 +176,49 @@ test("戻せなければ、続きを送らず、1回やり直してから run �
   expect(t3.sent).toEqual(["a"]);
   expect(parked()[0]).toMatchObject({ state: "restored" });
   expect(parked()[0].error).toBeUndefined();
+});
+
+test("main に並んでいた run は、分けて置いた repo を、開く前に戻す", async () => {
+  world({ a: {} });
+  await stopAndPark();
+  const id = await queuedOnMain();
+  parks.calls.length = 0;
+  const threads = t3.threads;
+  await tick();
+  expect(parks.calls).toEqual(["restore"]);
+  expect(opens).toEqual([PATHS]);
+  expect(t3.threads).toBe(threads + 1);
+  expect(await get(id)).toMatchObject({ state: "running" });
+  expect(parked()).toMatchObject([{ state: "restored" }]);
+});
+
+test("main に並んでいた run が戻せなければ、repo を開かず、会話も始めずに、run を理由つきで失敗にする。R2 の物と控えは残す", async () => {
+  world({ a: {} });
+  await stopAndPark();
+  const object = parked()[0].object;
+  const threads = t3.threads;
+  const cases = [
+    ["parked_missing", "its copy is not in R2", () => (r2.missing = true), () => (r2.missing = false)],
+    ["parked_restore_failed", "The copy in R2 was kept", () => parks.fail.add("restore"), () => parks.fail.clear()],
+  ] as const;
+  let at = now;
+  for (const [code, said, breakIt, fixIt] of cases) {
+    breakIt();
+    const id = await queuedOnMain();
+    for (let i = 0; i < 3 && ["queued", "starting"].includes((await get(id)).state); i++) {
+      await tick();
+      setSystemTime((at += 61_000));
+    }
+    const run = await get(id);
+    expect([code, run.state]).toEqual([code, "failed"]);
+    expect(run.error.message).toContain(said);
+    expect(run.error.message.toLowerCase()).toContain("the conversation was not continued");
+    expect(opens).toEqual([]);
+    expect(t3.threads).toBe(threads);
+    expect([...parks.home.keys()]).toEqual([]);
+    expect([parked()[0].state, codeOf(parked()[0].error!), r2.objects.has(object)]).toEqual(["parked", code, true]);
+    fixIt();
+  }
 });
 
 test("履歴の「開く」は、動いていれば戻してから道を返す。戻せなければ理由を返す", async () => {

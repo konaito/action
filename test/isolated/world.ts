@@ -27,6 +27,8 @@ export const pruned = { calls: [] as string[], reply: {} as Record<string, unkno
  * fail に命令の名前を入れると、その命令が終了コード1で落ちる
  */
 export const parks = { home: new Map<string, string>(), looks: {} as Record<string, unknown>, calls: [] as string[], fail: new Set<string>(), file: new Uint8Array(), incoming: new Uint8Array() };
+/** github.mjs open（repo を開く命令）が呼ばれたときに、偽のホームにあったパス。呼ばれた回ごとに1つ */
+export const opens: string[][] = [];
 /** 偽の R2。failPut は書き込みを落とし、tamper は読み戻す中身を1バイト変え、missing は読み出しを null にする */
 export const r2 = { objects: new Map<string, Uint8Array>(), failPut: false, tamper: false, missing: false };
 export const comments: string[] = [];
@@ -86,7 +88,10 @@ async function exec(argv: string[]) {
     if (r === null) return { exitCode: 1, stdout: new ArrayBuffer(0), stderr: bytes("the parked repository could not be handled") };
     return { exitCode: 0, stdout: bytes(JSON.stringify(r)), stderr: new ArrayBuffer(0) };
   }
-  if (line.includes("github.mjs open")) out = JSON.stringify({ path: "/home/node/work/octo/app", cloned: false, added: false });
+  if (line.includes("github.mjs open")) {
+    opens.push([...parks.home.keys()]);
+    out = JSON.stringify({ path: "/home/node/work/octo/app", cloned: false, added: false });
+  }
   else if (line.includes("t3 thread start")) out = JSON.stringify({ threadId: `mcp:${++t3.threads}`, projectId: "p", runId: "run:1" });
   else if (line.includes("t3 thread send")) t3.sent.push(argv.at(-2)!);
   else if (line.includes("repo-env.mjs take")) out = "[]";
@@ -99,7 +104,8 @@ async function exec(argv: string[]) {
 }
 function tool(name: string, args: Record<string, unknown>) {
   if (name === "t3_thread_list" && t3.down) return null;
-  if (name === "t3_thread_list") return { threads: t3.list };
+  // 本物の t3 は、titleContains を渡すと題で絞る。絞らないと、run の始めが、ほかの会話を自分の会話と取り違える
+  if (name === "t3_thread_list") return { threads: t3.list.filter((t) => typeof args.titleContains !== "string" || String((t as { title?: unknown }).title ?? "").includes(args.titleContains)) };
   if (name === "t3_project_list") return { projects: t3.projects };
   if (name === "t3_thread_read" && (args.threadId as string) in t3.heads) {
     t3.reads.push(args.threadId as string);

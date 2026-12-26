@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 動いていない repo を main の退避から分けて置く流れ（docs/05-history.md、#3）を、手元の Worker、Durable Object、コンテナ、R2 で最初から最後まで確かめる。
 # main に clone、worktree、会話を作り、会話の時刻を15日前に書き換えてから止める。分けて置かれること、起こし直すとホームに無いこと、
-# 置き先に物があるときに断ること、履歴の「開く」で元どおりに戻り、同じ会話に続きを送れることを見る。
+# 置き先に物があるときに断ること、止まっているときに履歴の行を押すと元どおりに戻って T3 Code のその会話へ移ること、同じ会話に続きを送れることを見る。
 # モデルは偽の Messages API（scripts/fake-model.ts）なので、鍵は要らず、課金もされない。
 #
 #   AC_URL=http://localhost:5291 scripts/park-check.sh [記録の置き場]
@@ -194,9 +194,17 @@ check "起動は、置いてあった物を上書きしない" "$(ex "cat $ROOT/
 check "起動が戻せなかった記録が残る" "$(events repo-unpark-failed | jq -c '[.[].repo]|unique')" '["octo/park-check"]'
 ex "rm -rf $ROOT"
 
-echo "## 履歴の「開く」で戻す"
-api POST history/open "{\"threadId\":\"$T\"}" >"$W/opened.json"
-check "開ける" "$(jq -r .ok "$W/opened.json")" true
+echo "## 止まっているときに画面の行を押す。起動が戻し、T3 Code のその会話へ移る"
+stop_main
+check "止まっている間も、行に戻せなかった印が残る" "$(shown)" failed
+ab click "#history-list li[data-thread=\"$T\"] button.session" >/dev/null
+for _ in $(seq 150); do
+  went="$(printf '%s' "JSON.stringify({ thread: decodeURIComponent(location.pathname) === decodeURIComponent('$TP'), said: [...document.querySelectorAll('[data-user-message-bubble]')].some((b) => b.textContent.includes('Reply only: ok')) })" | ab eval --stdin | jq -r .)" || went=""
+  [ "$went" = '{"thread":true,"said":true}' ] && break; sleep 2
+done
+ab screenshot "$W/t3-restored.png" >/dev/null || true
+check "起動の後に T3 Code のその会話へ移り、前の会話の文が出る" "$went" '{"thread":true,"said":true}'
+M="$(containers | head -1)"
 check "戻した記録が残る" "$(events repo-unparked | jq -c '[.[].repo]')" '["octo/park-check"]'
 check "clone、worktree、記録2つが戻った" "$(present)" 11111
 manifest >"$W/after.txt"
@@ -205,6 +213,11 @@ check "ファイルの道、権限、中身が、分ける前と同じ" "$(diff 
 check "git の状態（変更、コミット、無視されたファイル）が、分ける前と同じ" "$(cat "$W/git-after.txt")" "$(cat "$W/git-before.txt")"
 check "履歴の行から、分けて置いた印が消える" "$(row | jq -c '.parked // null')" null
 check "画面の行からも消える" "$(shown restored)" none
+
+echo "## 動いているときの「開く」は、戻した repo をそのまま開く"
+api POST history/open "{\"threadId\":\"$T\"}" >"$W/opened.json"
+check "開ける" "$(jq -r .ok "$W/opened.json")" true
+check "もう一度は戻さない" "$(events repo-unparked | jq length)" 1
 
 echo "## 同じ会話に続きを送る"
 lines="$(record_lines)"
