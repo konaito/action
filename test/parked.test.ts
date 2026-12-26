@@ -53,7 +53,7 @@ mock.module("void/storage", () => ({
     },
   }),
 }));
-const { parkable, refusal, reconcile, settled, parkedFor, Parking, PARK_IDLE_MS, PARK_PER_STOP, parkedPrefix } = await import("../lib/parked");
+const { parkable, refusal, reconcile, settled, parkedFor, Parking, PARK_IDLE_MS, PARK_MAX_BYTES, PARK_PER_STOP, parkedPrefix } = await import("../lib/parked");
 type Parked = import("../lib/parked").Parked;
 type Looked = import("../lib/parked").Looked;
 
@@ -118,6 +118,13 @@ test("コンテナが t3 の DB で見た会話で確かめ直す。動いてい
   expect(refusal({ looked: looked([old, { id: "child", updatedAt: NOW - 15 * DAY, active: false }]), sessions, busy: new Set(), now: NOW })).toBeNull();
   expect(refusal({ looked: looked([old, { id: "child", updatedAt: Number.NaN, active: false }]), sessions, busy: new Set(), now: NOW })).toBe("recent");
   expect(refusal({ looked: looked([]), sessions, busy: new Set(), now: NOW })).toBe("no-thread");
+});
+
+test("展開後の大きさが上限を超える repo は分けない。止める流れを alarm の時間の中に収めるため", () => {
+  const sessions = new Map([["t1", row("t1")]]);
+  const threads = [{ id: "t1", updatedAt: NOW - 20 * DAY, active: false }];
+  const at = (bytes: number) => refusal({ looked: { ok: true, paths: PATHS, bytes, threads }, sessions, busy: new Set(), now: NOW });
+  expect([at(PARK_MAX_BYTES), at(PARK_MAX_BYTES + 1)]).toEqual([null, "too-large"]);
 });
 
 test("起動の突き合わせ: 包む途中の控えは捨て、R2 に置き終えた控えは分けた物として残し、ホームの写しを外す", () => {
@@ -240,7 +247,8 @@ test("分けて置く: R2 に置き、読み戻して大きさとハッシュが
   expect([r2.puts, r2.gets]).toEqual([1, 1]);
   expect([...home.keys()]).toEqual([]);
   expect(box.calls).toEqual([`look ${ROOT}`, "pack", "drop"]);
-  expect(events()).toEqual(["repo-parked"]);
+  expect(events()).toEqual(["repo-park-checked", "repo-parked"]);
+  expect(notes[0][1]).toEqual({ projects: 1, held: 0, idle: 1, waiting: 0 });
 });
 
 test("R2 に書けなかった回は、ホームから外さず、控えも残さない", async () => {
@@ -250,7 +258,7 @@ test("R2 に書けなかった回は、ホームから外さず、控えも残�
   expect(r2.objects.size).toBe(0);
   expect([...home.keys()]).toEqual(PATHS);
   expect(box.calls).not.toContain("drop");
-  expect(events()).toEqual(["repo-park-failed"]);
+  expect(events()).toEqual(["repo-park-checked", "repo-park-failed"]);
 });
 
 test("読み戻した中身が合わない回は、ホームから外さず、R2 の物を消す", async () => {
@@ -261,7 +269,7 @@ test("読み戻した中身が合わない回は、ホームから外さず、R2
   expect(r2.deletes.length).toBe(1);
   expect([...home.keys()]).toEqual(PATHS);
   expect(box.calls).not.toContain("drop");
-  expect(notes[0]).toEqual(["repo-park-failed", expect.objectContaining({ repo: "octo/app" })]);
+  expect(notes[1]).toEqual(["repo-park-failed", expect.objectContaining({ repo: "octo/app" })]);
 });
 
 test("読み戻した大きさが合わない回と、読み戻せない回も、ホームから外さない", async () => {
@@ -397,7 +405,7 @@ test("戻す: ホームへ戻し、R2 の物は、戻した後の保存が3つ�
   store.set("backups", [b(at + 3), b(at + 2), b(at + 1)]);
   await p.afterSave();
   expect([r2.objects.size, list()]).toEqual([0, []]);
-  expect(events()).toEqual(["repo-parked", "repo-unparked"]);
+  expect(events()).toEqual(["repo-park-checked", "repo-parked", "repo-unparked"]);
 });
 
 test("戻す物が R2 に無い回は、理由を投げ、控えを残す", async () => {

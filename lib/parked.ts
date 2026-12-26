@@ -53,6 +53,11 @@ export const PARK_PER_STOP = 3;
 /** 1回の停止で、次の repo を包み始めてよい時間 */
 export const PARK_BUDGET_MS = 90_000;
 /**
+ * これより大きい repo（展開後）は分けない。止める流れは Durable Object の alarm の中で動き、alarm は15分で切られる。
+ * まとめる、R2 へ書く、読み戻す時間を、lib/container.ts の park の時間切れと合わせて、その中に収める
+ */
+export const PARK_MAX_BYTES = 1024 * 1024 * 1024;
+/**
  * 分けられなかった repo を、次に試すまでの時間。同じ repo を停止のたびに試すと、止める時間が毎回延び、後ろの候補に順番が回らない。
  * 会話が動いていた（active、run、recent）は1日、ほか（clone でない、R2 の失敗、途中で切れたなど）は PARK_IDLE_MS
  */
@@ -73,12 +78,17 @@ export type Unpacked = { ok: true; ms: number; checkMs: number; size: number } |
 
 const rests = (s: Session, busy: ReadonlySet<string>, now: number) => ended(s) && !busy.has(s.threadId) && now - idleSince(s) >= PARK_IDLE_MS;
 
+/** main の、消えていない会話を、プロジェクトの根ごとに分ける。根が ~/work の外の会話と、根の分からない会話は入れない */
+function projectRoots(sessions: Session[]): Map<string, Session[]> {
+  const by = new Map<string, Session[]>();
+  for (const s of sessions) if (inMain(s) && !s.gone && s.root?.startsWith(WORK)) by.set(s.root, [...(by.get(s.root) ?? []), s]);
+  return by;
+}
+
 /** 分けて置く候補の根。main の、消えていない行が全部 PARK_IDLE_MS 動いていない根だけ。少し前に分けられなかった根は入れない。長く動いていない順 */
 export function parkable(a: { sessions: Session[]; busy: ReadonlySet<string>; parked: Parked[]; skipped?: Record<string, ParkSkip>; now: number }): string[] {
   const held = new Set(a.parked.map((p) => p.root));
-  const by = new Map<string, Session[]>();
-  for (const s of a.sessions) if (inMain(s) && !s.gone && s.root?.startsWith(WORK)) by.set(s.root, [...(by.get(s.root) ?? []), s]);
-  return [...by]
+  return [...projectRoots(a.sessions)]
     .filter(([root, rows]) => !held.has(root) && !waits(a.skipped?.[root], a.now) && rows.every((s) => rests(s, a.busy, a.now)))
     .map(([root, rows]) => ({ root, last: Math.max(...rows.map(idleSince)) }))
     .sort((x, y) => x.last - y.last)
@@ -90,6 +100,7 @@ export function parkable(a: { sessions: Session[]; busy: ReadonlySet<string>; pa
  * t3 は自動の Settled で updated_at を進めるので、控えに無い会話があるプロジェクトは、分けるのが遅れることがある
  */
 export function refusal(a: { looked: Extract<Looked, { ok: true }>; sessions: Map<string, Session>; busy: ReadonlySet<string>; now: number }): string | null {
+  if (a.looked.bytes > PARK_MAX_BYTES) return "too-large";
   for (const t of a.looked.threads) {
     if (t.active) return "active";
     if (a.busy.has(t.id)) return "run";
@@ -206,7 +217,12 @@ export class Parking {
       }
       const until = Date.now() + PARK_BUDGET_MS;
       const rows = new Map(a.sessions.map((s) => [s.threadId, s]));
-      for (const root of parkable({ sessions: a.sessions, busy: a.busy, parked: await this.list(), skipped: await this.skips(), now: Date.now() }).slice(0, PARK_PER_STOP)) {
+      const given = { sessions: a.sessions, busy: a.busy, parked: await this.list(), now: Date.now() };
+      const idle = parkable(given);
+      const todo = parkable({ ...given, skipped: await this.skips() });
+      const projects = projectRoots(a.sessions).size;
+      if (projects) await this.note("repo-park-checked", { projects, held: given.parked.length, idle: idle.length, waiting: idle.length - todo.length });
+      for (const root of todo.slice(0, PARK_PER_STOP)) {
         if (Date.now() > until) break;
         // 先に控える。この repo の途中で止める流れごと切れても、次の停止で同じ repo を試さない
         await this.skip(root, "interrupted");

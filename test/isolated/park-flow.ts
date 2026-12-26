@@ -195,6 +195,22 @@ test("止まっているときの「開く」は、戻す印を付けて起こ�
   expect([...parks.home.keys()].sort()).toEqual([...PATHS].sort());
 });
 
+test("止まっているときの「開く」で、起動が戻せなかったら、起動の後の「開く」が理由を返す。R2 の物と控えは残す", async () => {
+  world({ a: {} });
+  await stopAndPark();
+  const object = parked()[0].object;
+  put("session", { id: "s", phase: "stopped", startedAt: now, lastTurnAt: now, turnActive: false, savedAt: now, marks: {}, tries: 0, reason: "idle" });
+  r2.missing = true;
+  expect(await ledger.openSession("a")).toMatchObject({ ok: true, phase: "starting" });
+  expect(await ledger.parking.afterRestore(now + 1)).toBe(true);
+  expect([parked()[0].state, codeOf(parked()[0].error!), parked()[0].wanted]).toEqual(["parked", "parked_missing", undefined]);
+  put("session", { id: "s2", phase: "running", startedAt: now, lastTurnAt: now, turnActive: false, savedAt: now, marks: {}, tries: 0 });
+  expect(await ledger.openSession("a")).toMatchObject({ ok: false, error: { code: "parked_missing", args: { repo: "octo/app" } } });
+  expect([[...parks.home.keys()], r2.objects.has(object), parked()[0].state]).toEqual([[], true, "parked"]);
+  const h = await ledger.history({ repo: null, state: null, q: null, limit: 100 });
+  expect(h.sessions.find((s) => s.threadId === "a")?.parked).toEqual({ error: { code: "parked_missing", args: { repo: "octo/app" } } });
+});
+
 test("分けて置いた repo の worktree を「片付けた」と書かない。戻した後は、今までどおり片付けの対象になる", async () => {
   const merged = { pr: { number: 1, url: "u", state: "merged" as const } };
   world({ a: { row: { worktreePath: "/home/node/.t3/worktrees/app/a", pullRequests: [{ repository: "octo/app", number: 1, url: "u", state: "merged" }] } } });

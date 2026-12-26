@@ -49,6 +49,8 @@ start_main() {
 stop_main() { api POST stop >/dev/null; wait_for "main が止まる" 300 main_is stopped; }
 events() { api GET status | jq -c --arg e "$1" '[.log[]|select(.event==$e)]'; }
 row() { api GET "history?limit=500" | jq -c --arg t "$T" '.sessions[]|select(.threadId==$t)'; }
+# 分かれなかったときに、どの条件で止まったかを読めるよう、できごとの全部と履歴の行を残す
+snap() { api GET status | jq -c '{phase,lastError,log}' >"$W/status-$1.json"; row >"$W/row-$1.json" || true; }
 # 分けて置く物の中身。ファイルの道、種類、権限、中身のハッシュ。git の index は stat の時刻を持つので、git の状態は別に見る
 manifest() {
   ex "cd ~ && for p in work/octo/park-check .t3/worktrees/park-check/a .claude/projects/-home-node-work-octo-park-check .claude/projects/-home-node--t3-worktrees-park-check-a; do
@@ -73,6 +75,10 @@ shown() {
   done
   [ -z "${1:-}" ] || ab screenshot "$W/$1.png" >/dev/null || true
   echo "${v%% / *}"
+}
+# 画面の今の場所、main の状態、履歴のエラーの欄が出ているか、その行の印
+screen() {
+  printf '%s' "(() => JSON.stringify({ path: location.pathname, phase: document.querySelector('main')?.dataset.phase ?? null, error: document.getElementById('history-error')?.hidden === false, parked: document.querySelector('#history-list li[data-thread=\"$T\"]')?.dataset.parked ?? null }))()" | ab eval --stdin | jq -r . || true
 }
 
 echo "## 止めてから起こす"
@@ -118,13 +124,19 @@ ex "node -e '
 '" >"$W/aged.txt"
 check "会話の行を1つ書き換えた" "$(cat "$W/aged.txt")" 1
 stop_main
+snap stop-1
 if [ "$(events repo-parked | jq length)" = 0 ]; then
   echo "     t3 が古い時刻を返す前に止まった。起こし直して、もう一度止める"
   start_main; stop_main
+  snap stop-2
 fi
 api GET status | jq -c '[.log[]|select(.event|startswith("repo-"))]' >"$W/events.json"
 parked="$(events repo-parked)"
 check "octo/park-check を分けて置いた" "$(jq -c '[.[].repo]' <<<"$parked")" '["octo/park-check"]'
+if [ "$bad" = 1 ]; then
+  echo "     分かれなかった。候補の数: $(events repo-park-checked | jq -c '.[0]|{projects,held,idle,waiting}')  履歴の行: $(row | jq -c '{status,updatedAt,settledAt}')  読めなかった見回り: $(events history-sync-failed | jq length)"
+  echo "外れがある"; finish 1
+fi
 check "残す clone は分けない" "$(api GET status | jq -c '[.log[]|select(.event|startswith("repo-park"))|select(.repo=="octo/park-keep")|.event]')" '[]'
 echo "     かかった時間: $(jq -c '.[0]|{size,bytes,packMs,putMs,verifyMs,dropMs}' <<<"$parked")"
 check "履歴の行に、分けて置いた印が付く" "$(row | jq -c .parked)" '{"error":null}'
@@ -144,6 +156,19 @@ check "置いてあった物はそのまま" "$(ex "cat $ROOT/other.txt; ls $ROO
 1"
 check "履歴の行に、戻せなかった理由が出る" "$(row | jq -r '.parked.error != null')" true
 check "画面の行に、戻せなかった印が出る" "$(shown parked-failed)" failed
+
+echo "## 止まっているときに画面の行を押す。起動が戻せなければ、t3 へ移らずに理由を出す"
+stop_main
+check "置き先に物がある間は、もう一度は分けない" "$(events repo-parked | jq length)" 1
+check "止まっている間も、行に戻せなかった印が出る" "$(shown)" failed
+ab click "#history-list li[data-thread=\"$T\"] button.session" >/dev/null
+for _ in $(seq 150); do seen="$(screen)"; [ "$(jq -r '.path + " " + (.phase // "") + " " + (.error|tostring)' <<<"$seen" 2>/dev/null)" = "/action running true" ] && break; [ "$(jq -r .path <<<"$seen" 2>/dev/null)" = /action ] || break; sleep 2; done
+ab screenshot "$W/parked-boot-failed.png" >/dev/null || true
+check "起動した後も /action にいて、エラーの欄と行の印が出る" "$seen" '{"path":"/action","phase":"running","error":true,"parked":"failed"}'
+M="$(containers | head -1)"
+check "起動は、置いてあった物を上書きしない" "$(ex "cat $ROOT/other.txt; ls $ROOT | wc -l | tr -d ' '")" "other
+1"
+check "起動が戻せなかった記録が残る" "$(events repo-unpark-failed | jq -c '[.[].repo]|unique')" '["octo/park-check"]'
 ex "rm -rf $ROOT"
 
 echo "## 履歴の「開く」で戻す"

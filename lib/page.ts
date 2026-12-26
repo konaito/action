@@ -345,6 +345,7 @@ const openIn = (env, path) => {
 let envRev = null;
 let goWhenReady = false;
 let goPath = null;
+let goParked = null;
 let ghShown = null;
 let opening = false;
 let timer;
@@ -361,6 +362,7 @@ async function refresh() {
     return;
   }
   document.querySelector("main").dataset.phase = s.phase;
+  if (s.phase === "running" && goParked) { const id = goParked; goParked = null; goPath = null; openParked(id); return; }
   if (s.phase === "running" && goPath) { openT3(goPath); return; }
   if (s.phase === "running" && goWhenReady) { openT3("/#no-project"); return; }
   $("state").textContent = t("phase_" + s.phase);
@@ -931,7 +933,7 @@ function sessionItem(x) {
   if (x.parked) li.dataset.parked = x.parked.error ? "failed" : "true";
   const notes = [x.gone ? t("history_gone") : null, x.error, x.parked ? t("history_parked") : null, x.parked ? x.parked.error : null, x.worktreeRemoved && !x.parked ? t("history_removed") : null, x.pr && x.pr.state !== "open" && !x.gone ? t("history_ended") : null].filter(Boolean);
   for (const n of notes) { const p = document.createElement("small"); p.textContent = n; b.append(p); }
-  b.onclick = () => openSession(x.threadId, b);
+  b.onclick = () => openSession(x.threadId, b, Boolean(x.parked));
   li.append(b);
   if (/^\\/[^/\\\\]/.test(x.threadPath || "")) {
     const a = document.createElement("a");
@@ -942,7 +944,15 @@ function sessionItem(x) {
   }
   return li;
 }
-async function openSession(id, b) {
+async function openParked(id) {
+  const r = await api("history/open", json("POST", { threadId: id })).catch(() => null);
+  const body = r ? await r.json().catch(() => ({})) : {};
+  if (r && r.ok) { openT3(body.path || "/"); return; }
+  fail("history-error", body.error || t("session_failed", { status: r ? r.status : 0 }));
+  loadHistory();
+  refresh();
+}
+async function openSession(id, b, parked) {
   b.disabled = true;
   fail("history-error", "");
   const r = await api("history/open", json("POST", { threadId: id }));
@@ -951,6 +961,7 @@ async function openSession(id, b) {
   if (!r.ok) { fail("history-error", body.error || t("session_failed", { status: r.status })); return; }
   if ((body.phase === "running" || body.unit) && body.path) { openT3(body.path); return; }
   goPath = body.path || "/";
+  goParked = parked ? id : null;
   $("history-count").textContent = t("history_starting");
   refresh();
 }

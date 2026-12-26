@@ -392,13 +392,13 @@ export function containerOf(id: string) {
 
   // ---- main の退避から分けて置く repo（lib/parked.ts、container/park.mjs）。鍵を渡す pack と restore は、repo の git を流さない
   const park = async <T>(args: string[], timeoutMs: number, env?: Record<string, string>) => (await tool("park.mjs", args, timeoutMs, env)) as T;
-  const parkLook = (root: string) => park<Looked>(["look", root], 60_000);
-  const parkPack = (key: string, paths: string[]) => park<Packed>(["pack", ...paths], 300_000, { AGENT_CLOUD_BACKUP_KEY: key });
+  const parkLook = (root: string) => park<Looked>(["look", root], 30_000);
+  const parkPack = (key: string, paths: string[]) => park<Packed>(["pack", ...paths], 120_000, { AGENT_CLOUD_BACKUP_KEY: key });
   const readParked = () => readFile(PARK_FILE);
-  const parkDrop = (paths: string[]) => park<{ dropped: number; missing: number }>(["drop", ...paths], 120_000);
+  const parkDrop = (paths: string[]) => park<{ dropped: number; missing: number }>(["drop", ...paths], 60_000);
   async function parkRestore(body: ReadableStream<Uint8Array>, key: string, paths: string[]) {
     await (await openSandbox()).files.writeFile(PARK_IN, body);
-    return park<Unpacked>(["restore", ...paths], 600_000, { AGENT_CLOUD_BACKUP_KEY: key });
+    return park<Unpacked>(["restore", ...paths], 180_000, { AGENT_CLOUD_BACKUP_KEY: key });
   }
 
   /** t3 の MCP を読むだけのトークン。subject が mcp-client でないと /mcp は受けない */
