@@ -18,7 +18,8 @@ grep -rnE 'note\(["`]' lib durable-objects
 | `{"egress":"intercept"` | `lib/egress-intercept.ts` | コンテナを起こすとき |
 | `egress refused:` | `lib/egress.ts` | 中継が要求を断ったとき |
 | `access jwt rejected:` | `lib/access.ts` | Accessの値の検査に落ちたとき |
-| `relay:` | `routes/[...path].ts` | t3の画面への中継が失敗したとき |
+| `relay:` | `lib/relay.ts` | t3の画面への中継が失敗したとき |
+| `relay retry:`、`t3 retry:` | `lib/proxy.ts` | 3780番への通信が「Container port connection closed unexpectedly.」で落ち、1回だけ送り直したとき（#2）。`relay retry:`は画面の中継、`t3 retry:`はDurable Objectがt3を読む呼び出し。数えるのは`scripts/port-closed-logs.sh` |
 | `mcp:` | `lib/mcp.ts` | `/api/mcp`の処理が失敗したとき |
 | `workspace alarm (`、`turns:`、`checkpoint:` | `lib/lifecycle.ts` | alarmの中の処理が失敗したとき。`checkpoint:`は`checkpoint-failed`として`status`にも出る |
 | `github:`、`links:`、`history:`、`pr refresh:` | `durable-objects/workspace.ts` | それぞれの処理が失敗したとき |

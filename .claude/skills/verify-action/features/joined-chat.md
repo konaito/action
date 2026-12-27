@@ -43,7 +43,8 @@ scripts/chat-check.sh /<環境>/<元の会話> /<環境>/<対象の会話> <画�
 
 ## Gotchas
 
-- 手元の vite では、中継が「Container port connection closed unexpectedly.」で失敗し、画面が「コンテナに届きませんでした」になることがある（#2）。差し込みを外しても出る。`/action` の「開く」で着く `/#no-project` でも出る。エラーの画面は、`document.contentType` が `text/plain` で、`performance.getEntriesByType('navigation')[0].responseStatus` が 502 になる
+- 手元の vite（workerd 1.20261208.1）では、3780番への通信が「Container port connection closed unexpectedly.」で失敗することがある（#2、docs/10 の「3780番への通信が切れる」）。差し込みを外しても出る。中継は GET と HEAD を1回だけ送り直す。POST と `/ws` は送り直さないので、502 は残る。回数は `scripts/port-closed-check.sh` で数える。vite のログでは、送り直した回が `relay retry:`、502 を返した回が `relay:` の行になる
+- 中継が 502 を返したエラーの画面は、`document.contentType` が `text/plain` で、`performance.getEntriesByType('navigation')[0].responseStatus` が 502 になる
 - エラーの画面が出たら、`agent-browser reload` で読み込み直す。hash だけが違う URL を `open` しても、ページは取り直されず、エラーの画面が残る（#73、#9）。取り直したかは、前に `window` に置いた印が消えたことで見る。回数を数えるときに `open` で開き直すと、同じ失敗を何度も数える
 - `agent-browser` の `fill` の直後の Enter が効かず、文が入力欄に残ることがある。送れたかを見てから待つ
 - `client/chat.js` は長くキャッシュされる。`agent-browser network route "**/action/chat.js*" --abort` で塞いでも動き、「スクリプトが無い状態」にはならない（agent-browser 0.45.0 で1回）

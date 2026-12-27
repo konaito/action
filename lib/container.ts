@@ -13,6 +13,7 @@ import { managedMcp } from "./mcp-servers";
 import { settingsManagedMcp } from "./settings-chat";
 import { AppError, msg, textOf } from "./messages";
 import type { Looked, Packed, Unpacked } from "./parked";
+import { resendOnce } from "./proxy";
 import type { ThreadCopy } from "./transcript";
 import { askedOf, holdingTasks, type Asked } from "./runs";
 import { isT3Providers, T3_DEFAULTS_ARGV, T3_DEFAULTS_SCRIPT, T3_PROVIDERS_ARGV, T3_PROVIDERS_SCRIPT, T3_SETTINGS, type T3Providers } from "./t3-settings";
@@ -236,24 +237,27 @@ export function containerOf(id: string) {
     return { codex: v.codex, antigravity: v.antigravity };
   };
 
-  async function bearerWorks(bearer: string) {
+  const t3Get = async (path: string, headers?: Record<string, string>) => {
     const sb = await openSandbox();
-    const r = await sb.fetch(3780, new Request("http://localhost:3780/api/auth/session", { headers: { authorization: `Bearer ${bearer}` } }));
+    return resendOnce("t3", () => sb.fetch(3780, new Request(`http://localhost:3780${path}`, { headers })));
+  };
+
+  async function bearerWorks(bearer: string) {
+    const r = await t3Get("/api/auth/session", { authorization: `Bearer ${bearer}` });
     if (!r.ok) return false;
     return ((await r.json()) as { authenticated?: boolean }).authenticated === true;
   }
 
   /** t3 が初めて起動したときに作り、退避に入る id（#4）。読めなければ null */
   async function environmentId(): Promise<string | null> {
-    const sb = await openSandbox();
-    const r = await sb.fetch(3780, new Request("http://localhost:3780/.well-known/t3/environment"));
+    const r = await t3Get("/.well-known/t3/environment");
     if (!r.ok) return null;
     const id = ((await r.json().catch(() => null)) as { environmentId?: unknown } | null)?.environmentId;
     return typeof id === "string" && id.length > 0 ? id : null;
   }
 
   async function t3Version(): Promise<string> {
-    const r = await (await openSandbox()).fetch(3780, new Request("http://localhost:3780/.well-known/t3/environment"));
+    const r = await t3Get("/.well-known/t3/environment");
     const v = r.ok ? ((await r.json()) as { serverVersion?: unknown }).serverVersion : null;
     if (typeof v !== "string") throw new Error(`t3 environment: HTTP ${r.status}`);
     return v;
@@ -262,7 +266,7 @@ export function containerOf(id: string) {
   /** t3 の画面が会話を開くときの snapshot。t3 は、コマンドの出力や diff の本文をここから抜いて返す */
   async function threadSnapshot(bearer: string, threadId: string): Promise<unknown> {
     const headers = { authorization: `Bearer ${bearer}`, "x-t3-orchestration-protocol": "2" };
-    const r = await (await openSandbox()).fetch(3780, new Request(`http://localhost:3780/api/orchestration/threads/${encodeURIComponent(threadId)}`, { headers }));
+    const r = await t3Get(`/api/orchestration/threads/${encodeURIComponent(threadId)}`, headers);
     if (!r.ok || !r.body) throw new Error(`t3 thread snapshot: HTTP ${r.status}`);
     const parts: string[] = [];
     const text = new TextDecoder();
@@ -418,11 +422,8 @@ export function containerOf(id: string) {
       const r = await sb.fetch(3780, new Request("http://localhost:3780/mcp", { method: "POST", headers, body: JSON.stringify(body) }));
       return { r, text: await r.text() };
     };
-    // Void の sandbox の中継が、前の接続を使い回したときに時々この文で落ちる（手元で7回に1回）。読むだけのトークンなので、もう一度送ってよい
-    const { r, text } = await post().catch((e) => {
-      if (!/connection closed unexpectedly/i.test(e instanceof Error ? e.message : "")) throw e;
-      return post();
-    });
+    // 読むだけのトークンなので、もう一度送ってよい
+    const { r, text } = await resendOnce("t3", post);
     if (r.status === 401) throw new McpAuthError();
     if (!r.ok) throw new AppError(msg("t3_mcp_status", { status: r.status }));
     // 応答は JSON か、SSE の data: 行
