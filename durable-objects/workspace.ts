@@ -118,6 +118,7 @@ import {
 import { McpRegistry } from "../lib/mcp-registry";
 import type { McpCall } from "../lib/mcp-servers";
 import { AppError, msg, textOf, type Code, type Text } from "../lib/messages";
+import { markParked, parkedFor, Parking, rootOfRepo } from "../lib/parked";
 import { message } from "../lib/redact";
 import { pending, repoJobSeen, worn, type RepoDone, type RepoJob, type RepoWork } from "../lib/repo-job";
 import { isEnvironmentId } from "../lib/routing";
@@ -244,7 +245,12 @@ class WorkspaceObject extends DurableObject<Env> {
     failActiveRuns: (reason) => this.failRunsAt(MAIN_CONTAINER, reason),
     syncSessions: () => this.syncSessions(),
     pruneWorktrees: () => this.pruneWorktrees(),
+    reconcileParked: (savedAt) => this.parking.afterRestore(savedAt),
+    unparkWanted: () => this.parking.wanted(),
+    parkIdle: (session) => this.parkIdle(session),
+    sweepParked: () => this.parking.afterSave(),
   }, this.mainUnit());
+  private readonly parking = new Parking(this.ctx.storage, this.env, container, (event, data) => this.note(event, data));
 
   private get kv() {
     return this.ctx.storage;
@@ -2155,6 +2161,7 @@ class WorkspaceObject extends DurableObject<Env> {
     dropToken: () => this.kv.delete("mcpToken"),
     ledger: this.runLedger(MAIN_CONTAINER),
     note: (event, data) => this.note(event, data),
+    ready: (a) => this.unparkFor({ threadId: a.threadId, root: rootOfRepo(a.repo) }),
   });
   private async runTick(): Promise<boolean> {
     const r = await this.driver.tick();
@@ -2597,7 +2604,9 @@ class WorkspaceObject extends DurableObject<Env> {
   private async pruneWorktrees() {
     try {
       const busy = new Set((await this.activeRuns()).flatMap((r) => (r.threadId ? [r.threadId] : [])));
-      const list = await this.sessionList();
+      // 分けて置いた repo の worktree はホームに無い。無いのを「片付けた」と書かないよう、外す
+      const away = (await this.parking.list()).filter((p) => p.state !== "restored");
+      const list = (await this.sessionList()).filter((x) => !away.some((p) => p.threads.includes(x.threadId) || (x.root !== undefined && p.root === x.root)));
       const todo = list.filter((x) => prunable(x, busy)).slice(0, PRUNE_PER_TICK);
       for (const x of todo) {
         const r = await container.pruneWorktree(x.worktreePath!);
@@ -2659,8 +2668,8 @@ class WorkspaceObject extends DurableObject<Env> {
 
   /** 画面の一覧。コンテナが止まっていても開く */
   async history(q: HistoryQuery) {
-    const links = await this.allLinks();
-    return this.viewSessions(q, PERSON_SCOPE, (list) => joinSessions(list, links));
+    const [links, parked] = await Promise.all([this.allLinks(), this.parking.list()]);
+    return this.viewSessions(q, PERSON_SCOPE, (list) => markParked(joinSessions(list, links), parked));
   }
   private async viewSessions(q: HistoryQuery, scope: TokenScope, view = (list: HistoryEntry[]) => list) {
     await this.refreshPrs().catch((e) => console.error(`pr refresh: ${message(e)}`));
@@ -2693,11 +2702,35 @@ class WorkspaceObject extends DurableObject<Env> {
     }
     const s = await this.session();
     if (s?.phase === "stopping") return { ok: false, error: msg("stopping") };
+    const parked = parkedFor(await this.parking.list(), { threadId, root: x.root });
     if (s?.phase !== "running") {
+      // 起動が、t3 を起こす前に戻す。戻せなかった理由は、一覧のその行に出る
+      if (parked) await this.parking.want(parked.id);
       const started = await this.start(false);
       if (!started.ok) return started;
-    } else if (s.apiOnly) await this.patch({ apiOnly: false });
+    } else {
+      if (s.apiOnly) await this.patch({ apiOnly: false });
+      if (parked) {
+        try {
+          await this.parking.unpark(parked.id);
+        } catch (e) {
+          return { ok: false, error: textOf(e) };
+        }
+      }
+    }
     return { ok: true, path: x.threadPath, phase: (await this.session())?.phase ?? "starting" };
+  }
+
+  /** 止める途中に、動いていない repo を分けて置く。控えが t3 の一覧と合っていないときは分けない */
+  private async parkIdle(session: string) {
+    if (!this.listed) return;
+    const busy = new Set((await this.activeRuns()).flatMap((r) => (r.threadId ? [r.threadId] : [])));
+    await this.parking.parkIdle({ session, sessions: await this.sessionList(), busy });
+  }
+  /** その会話か repo を使う前に、分けて置いた repo を戻す。戻せなければ投げる */
+  private async unparkFor(a: { threadId?: string; root?: string }) {
+    const p = parkedFor(await this.parking.list(), a);
+    if (p) await this.parking.unpark(p.id);
   }
 
   // ---- API トークン（値は作ったときに1回だけ返し、SHA-256 だけを保存する）

@@ -81,7 +81,7 @@ RUN apt-get update \
   && uv --version | grep -q "^uv ${UV_VERSION}[ ]" && python3 --version
 COPY entrypoint.sh /usr/local/bin/agent-cloud-entrypoint
 # 復元、t3 の起動、ターンの有無、退避、GitHub、repo ごとの環境変数、No project の会話から対象の repo を選ぶ台本、repo が宣言した命令を走らせる台本
-COPY start-t3.sh state.mjs stop-t3.sh github.mjs git-credential-agent-cloud.sh agent-context.sh secret-scan.sh repo-git.mjs repo-env.mjs repo-env-hook.sh projects.mjs project-hook.sh task.mjs /opt/agent-cloud/
+COPY start-t3.sh state.mjs park.mjs stop-t3.sh github.mjs git-credential-agent-cloud.sh agent-context.sh secret-scan.sh repo-git.mjs repo-env.mjs repo-env-hook.sh projects.mjs project-hook.sh task.mjs /opt/agent-cloud/
 COPY sandbox-shim.sh /usr/local/bin/sandbox-shim
 # repo ごとの環境変数の名前を見る、足りない名前を知らせる道具。Claude Code が Bash で呼ぶ
 COPY action-env.sh /usr/local/bin/action-env

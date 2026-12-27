@@ -52,6 +52,8 @@ type Deps = {
   dropToken(): Promise<unknown>;
   ledger: RunLedger;
   note(event: string, data: Record<string, unknown>): Promise<void>;
+  /** main だけが渡す。repo か会話を使う前に、退避から分けて置いた repo を戻す（lib/parked.ts）。戻せなければ投げる */
+  ready?(a: { threadId?: string; repo: string }): Promise<void>;
 };
 
 export class RunDriver {
@@ -140,6 +142,7 @@ export class RunDriver {
    */
   private async launchTask(r: Run, launch: TaskLaunch, t0: number) {
     try {
+      await this.d.ready?.({ repo: r.repo });
       const repo = await this.d.container.openRepo(r.repo);
       await this.d.container.startTask({ run: r.id, repo: repo.path, commit: r.commit!, ...launch });
       if (!(await this.d.ledger.started(r.id, 0, Date.now() - t0))) await this.cleanTask(r.id);
@@ -156,6 +159,7 @@ export class RunDriver {
       r.threadId = found?.threads?.[0]?.threadId;
     }
     if (!r.threadId) {
+      await this.d.ready?.({ repo: r.repo });
       const repo = await this.d.container.openRepo(r.repo);
       const started = await this.d.container.startThread({
         path: repo.path,
@@ -177,6 +181,7 @@ export class RunDriver {
 
   private async followUp(r: Run, text: string): Promise<number> {
     const threadId = r.threadId!;
+    await this.d.ready?.({ threadId, repo: r.repo });
     // 画面から始めたスレッドでも、信用できない文を流すので run のスレッドとして扱う。/tmp は退避しないので毎回書く
     await this.d.container.writeRunFile(runFileName(threadId), runFileBody(r));
     const view = await this.d.container.readThread(await this.d.token(), threadId);

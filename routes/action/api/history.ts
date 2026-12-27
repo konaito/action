@@ -3,7 +3,7 @@ import { defineHandler } from "void";
 import { workspace } from "../../../durable-objects/workspace";
 import { parseRepo } from "../../../lib/github";
 import { STATES, type SessionState } from "../../../lib/history";
-import { errorBody, msg, pickLang, render } from "../../../lib/messages";
+import { errorBody, msg, pickLang, render, type Text } from "../../../lib/messages";
 
 export const GET = defineHandler(async (c) => {
   const lang = pickLang(c.req.header("accept-language"));
@@ -16,5 +16,6 @@ export const GET = defineHandler(async (c) => {
   const text = (q.get("q") ?? "").slice(0, 200);
   const limit = Number(q.get("limit") ?? 100);
   const h = await workspace().history({ repo, state: state as SessionState | null, q: text || null, limit: Number.isFinite(limit) ? limit : 100 });
-  return c.json({ ...h, sessions: h.sessions.map((s) => ({ ...s, error: s.error === null ? null : render(s.error, lang) })) });
+  const shown = (t: Text | null) => (t === null ? null : render(t, lang));
+  return c.json({ ...h, sessions: h.sessions.map((s) => ({ ...s, error: shown(s.error), ...(s.parked ? { parked: { error: shown(s.parked.error) } } : {}) })) });
 });

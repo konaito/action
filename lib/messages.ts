@@ -202,6 +202,19 @@ const ERRORS = {
   backup_restore_failed: ["Could not restore any backup (tried {count}): {reason}", "退避を戻せませんでした（{count}つ）: {reason}"],
   backup_unreadable: ["Could not read the backup file", "退避のファイルが読めません"],
   backup_size_mismatch: ["The backup in R2 has the wrong size ({got} / {want})", "R2 に置いた大きさが違います（{got} / {want}）"],
+  parked_missing: [
+    "{repo} was set aside from the main backup, and its copy is not in R2. The conversation was not continued",
+    "{repo} は主の退避から分けて置いてあり、その写しが R2 にありません。会話は続けていません",
+  ],
+  parked_exists: [
+    "{repo} was set aside from the main backup, and {path} already exists in the container. It was not overwritten, and the conversation was not continued",
+    "{repo} は主の退避から分けて置いてあり、コンテナに {path} がもうあります。上書きせず、会話は続けていません",
+  ],
+  parked_restore_failed: [
+    "Could not bring {repo} back from where it was set aside: {reason}. The copy in R2 was kept, and the conversation was not continued",
+    "分けて置いた {repo} を戻せませんでした: {reason}。R2 の写しは残してあり、会話は続けていません",
+  ],
+  parked_verify_failed: ["The copy of {repo} read back from R2 does not match what the container packed", "R2 から読み戻した {repo} の写しが、コンテナがまとめた物と合いません"],
   t3_token_rejected: ["T3 Code rejected the token it just issued", "発行した t3 のトークンが通りません"],
   t3_thread_id_missing: ["t3 thread start did not return a thread id", "t3 thread start がスレッドの id を返しませんでした"],
   t3_mcp_status: ["T3 Code's MCP server returned {status}", "t3 の MCP の応答が {status} でした"],
@@ -760,6 +773,10 @@ const SCRIPT = {
   history_updated: ["active {time}", "最後に動いた {time}"],
   history_gone: ["No longer in T3 Code", "T3 Code から消えています"],
   history_removed: ["The worktree was cleaned up. Opening the session creates it again from the branch", "worktree は片付けました。開くとブランチから作り直します"],
+  history_parked: [
+    "This repository has not been used for 14 days and was set aside from the main backup. Opening the session brings it back first",
+    "この repo は14日動いていないので、主の退避から分けて置いてあります。開くと、先に戻します",
+  ],
   history_ended: ["To continue, ask for a new branch from the latest default branch", "続きは、最新の既定のブランチから新しいブランチを切るよう頼んでください"],
   history_starting: ["Opens once action has started", "起動してから開きます"],
   history_failed: ["Could not read the history", "履歴を読めませんでした"],

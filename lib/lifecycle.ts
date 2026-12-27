@@ -76,6 +76,15 @@ export type Ledger = {
   failActiveRuns(reason: StopReason): Promise<void>;
   syncSessions(): Promise<void>;
   pruneWorktrees(): Promise<void>;
+  // ---- 動いていない repo を、退避から分けて置く（lib/parked.ts）。動かすのは main だけで、台は何もしない。どれも投げない
+  /** 退避を戻した直後、t3 を起こす前。分けて置いた物の控えを、戻した退避と突き合わせる。コンテナか R2 に触ったら true */
+  reconcileParked(savedAt: number): Promise<boolean>;
+  /** 起動の終わり。突き合わせの後に頼まれた repo を戻す。running になった後の頼みは、頼まれた所で戻す */
+  unparkWanted(): Promise<void>;
+  /** 止める途中、t3 を止めた後、保存の前 */
+  parkIdle(session: string): Promise<void>;
+  /** 保存の後。戻した repo の R2 の物を、消してよくなったら消す */
+  sweepParked(): Promise<void>;
 };
 
 /** 台が起動のときに読む台帳のキー */
@@ -258,6 +267,7 @@ export class Lifecycle {
       if (!(await booting())) return;
       const savedAt = await this.backups.restoreLatest();
       await mark("restored");
+      if (await this.ledger.reconcileParked(savedAt)) await mark("unparked");
       if (!(await booting())) return;
       if (this.unit && !this.isMain && (await applyClaudeConfig(await this.unit.read<ClaudeConfig>("claudeConfig"), this.env, this.container, (event, data) => this.note(event, data)))) await mark("claude");
       // 歯止めが読む run のファイルは /tmp にだけあるので、人が t3 の画面から再開する前に書き直す
@@ -301,6 +311,7 @@ export class Lifecycle {
     this.ctx.waitUntil(Promise.all([this.ledger.writeLinks(), this.ledger.writeClues()]));
     // 起動を待っていた run があれば、1分待たずに始める（起動ごとに1回だけ）
     this.startedRun = true;
+    await this.ledger.unparkWanted();
     await this.next();
   }
 
@@ -389,6 +400,7 @@ export class Lifecycle {
     if (checkpointDue({ wasActive: Boolean(s.turnActive), active: turnActive, now, savedAt: s.savedAt, seenCodexAuthAt: s.codexAuthAt, codexAuthAt, latestTurnAt: latest })) {
       try {
         await this.backups.saveTo(true);
+        await this.ledger.sweepParked();
         await this.copyClaudeConfig();
       } catch (e) {
         console.error(`checkpoint: ${message(e)}`);
@@ -499,7 +511,9 @@ export class Lifecycle {
             await this.ledger.syncSessions();
           }
           await this.container.stopT3();
+          await this.ledger.parkIdle(s.id);
           await this.backups.saveTo(false);
+          await this.ledger.sweepParked();
           await this.copyClaudeConfig();
         } catch (e) {
           await this.patch({ tries: s.tries + 1 });

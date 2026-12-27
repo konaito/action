@@ -464,6 +464,7 @@ It leaves the Workers Paid plan, the Zero Trust team and the One-time PIN login 
 - The workspace is saved when a turn ends, every 10 minutes during a long turn, and at stop. If the container crashes, work since the last save is lost
 - Each save packs the whole workspace, so large repositories make starting and stopping slower. We have not measured how large is practical
 - Old conversations are kept, so the backup grows with history and starts get slower. With 300 synthetic 1 MB conversations (a 44 MB backup), the page took a median of 17 seconds to open instead of 6 ([docs/05-history.md](docs/05-history.md))
+- A repository in the `main` container is set aside from the backup when the container stops, once none of its conversations has been used for 14 days. Opening one of them from the history on `/action` brings it back. Sending to one directly in the T3 Code page does not bring it back; T3 Code refuses or fails the message. If you go back to an older version, repositories that were set aside do not come back ([docs/05-history.md](docs/05-history.md), "動いていない repo を分けて置く")
 - It depends on internal details of the pinned T3 Code version. Do not change the version in `container/Dockerfile` without testing
 - If Claude Code prints a secret in a conversation, such as a repository environment variable, it stays in that conversation, its encrypted backup and the encrypted copy of the conversation in R2
 - After a stop, an open T3 Code tab keeps saying it is reconnecting. Reload it
