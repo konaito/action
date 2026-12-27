@@ -182,12 +182,9 @@ test("個人の値の検査は、clone の URL の repo の名前を、改名の
 
 // ---- 古い名前を置いてよい場所の一覧。ここに無い場所に古い名前が残っていれば、下の試験が落ちる。受ける口を外すときは、この一覧も消す
 const WHOLE_FILES = ["lib/legacy-names.ts", "test/legacy-names.test.ts", "test/isolated/legacy-names-flow.ts", "test/fixtures/one-container.json"];
-const CLONE = [/^git clone https:\/\/github\.com\/[\w-]+\/yonabe\.git$/, /^cd yonabe$/];
 const KEPT_LINES: Record<string, RegExp[]> = {
   ".gitignore": [/^yonabe\.config\.json$/],
   "CLAUDE.md": [/^- `lib\/legacy-names\.ts`は、/],
-  "README.md": CLONE,
-  "README.ja.md": CLONE,
   "client/chat.js": [/^\/\/ 製品の名前が Yonabe だったときに始めた会話/, /^const MARKER = /, /^const MARKER_LINK = /],
   "container/action-env.sh": [/^RESERVED_PREFIX="/],
   "docs/07-mcp-gateway.md": [/持ち主の環境で確かめた（2026-12-17）/],
@@ -232,7 +229,7 @@ test("古い名前は、一覧にある場所にだけ残っている", () => {
   if (!all) return;
   expect(all.length).toBeGreaterThan(200);
   expect(strayOldNames(root, all)).toEqual([]);
-  for (const f of [...WHOLE_FILES, ...Object.keys(KEPT_LINES)]) expect(all).toContain(f);
+  for (const f of [...WHOLE_FILES, ...Object.keys(KEPT_LINES), ...Object.keys(KEPT_SECTIONS)]) expect(all).toContain(f);
 });
 
 test("古い名前の検査は、一覧に無い場所の名前と、一覧にあるのに無くなった行を知らせる", () => {
@@ -246,7 +243,7 @@ test("古い名前の検査は、一覧に無い場所の名前と、一覧に�
   expect(put({ ".gitignore": "node_modules\n" })).toEqual([".gitignore no line for /^yonabe\\.config\\.json$/"]);
   expect(put({ "notes.md": "ok\nthe YONABE_TASK variable\n" })).toEqual(["notes.md:2"]);
   expect(put({ "yonabe.md": "ok\n" })).toEqual(["yonabe.md (the path)"]);
-  const readme = "# x\ngit clone https://github.com/someone/yonabe.git\ncd yonabe\n### Updating from Yonabe\nold `/yonabe`\n## Remove\n";
+  const readme = "# x\ngit clone https://github.com/someone/action.git\ncd action\n### Updating from Yonabe\nold `/yonabe`\n## Remove\n";
   expect(put({ "README.md": readme })).toEqual([]);
   expect(put({ "README.md": `${readme}Yonabe\n` })).toEqual(["README.md:7"]);
   expect(put({ "README.md": readme.replace("### Updating from Yonabe\nold `/yonabe`\n", "") })).toEqual(["README.md no section ### Updating from Yonabe"]);

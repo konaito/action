@@ -62,8 +62,8 @@ T3 Codeの画面のファイルは、コンテナからでなくWorkerが返し�
 ## 導入
 
 ```sh
-git clone https://github.com/konaito/yonabe.git
-cd yonabe
+git clone https://github.com/konaito/action.git
+cd action
 bun install
 bun run setup
 ```
@@ -429,6 +429,7 @@ T3 Codeの版が変わった更新では、最初のビルドでT3 Codeのreleas
 
 | 古い名前 | 新しい名前 | すること |
 | --- | --- | --- |
+| repoの名前`yonabe` | `action` | GitHubが古いURLを転送します。手元のcloneは`git remote set-url origin <新しいURL>`で直します |
 | 決まった命令を置くrepoの`.yonabe/tasks.json` | `.action/tasks.json` | 既定のブランチでファイルを移します。両方があるときは、新しい方だけを読みます |
 | 画面の`/yonabe` | `/action` | しおりを直します。古い道を開くと、新しい道へ移ります |
 | OAuthの戻り先`/yonabe/oauth/callback` | `/action/oauth/callback` | client idを自分で貼ったMCPのサービスでは、サービスの側の許可リストに新しい戻り先を足します。足すまで、そのサービスはつなぎ直せません。つないである接続は、そのまま動きます |
