@@ -9,7 +9,8 @@
 #   scripts/port-closed-check.sh [記録の置き場]
 #
 #   CELLS="同時数:間隔のミリ秒:回数[:形] ..."  流すマス。既定は下の CELLS。形は scripts/port-closed-drive.mjs の頭にあり、省くと PATTERN
-#   PATTERN=<形>                           既定は post。workerd 1.20261208.1 で落ちるのは、204 で答えられる POST を混ぜて、間隔を空けたときだった
+#   PATTERN=<形>                           既定は post。workerd 1.20261208.1 で落ちるのは、204 で答えられる POST を混ぜて、間隔を空けたときだった。
+#                                          fetch の形は落ちる回数が多いが、回によって大きく違う。既定のマスを全部流すと4分半ほどかかる
 #   VIA="worker tunnel direct"             流す道。既定は3つ全部
 #   LOAD=<本数>                            流している間、手元で yes を何本動かすか。既定は 0
 #   WARM=<秒>                              yes を動かしてから、数え始めるまで待つ秒数。既定は 60
@@ -25,7 +26,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 . scripts/on-exit.sh
 OUT="${1:-}"; [ -z "$OUT" ] || mkdir -p "$OUT"
-CELLS="${CELLS:-4:300:240:post 4:300:240:get}"
+CELLS="${CELLS:-7:300:700:fetch 4:300:240:post 4:300:240:get}"
 PATTERN="${PATTERN:-post}"
 VIA="${VIA:-worker tunnel direct}"
 LOAD="${LOAD:-0}"
