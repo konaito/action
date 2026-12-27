@@ -203,7 +203,9 @@ for _ in $(seq 150); do
   [ "$went" = '{"thread":true,"said":true}' ] && break; sleep 2
 done
 ab screenshot "$W/t3-restored.png" >/dev/null || true
-echo "     移った先: $(printf '%s' "JSON.stringify({ path: decodeURIComponent(location.pathname).replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, '<id>'), sameAsHistory: decodeURIComponent(location.pathname) === decodeURIComponent('$TP') })" | ab eval --stdin | jq -r .)"
+# macOS の bash 3.2 は、命令の引数に置いた "$( )" の中の { } を brace expansion する。先に変数に入れる
+at="$(printf '%s' "JSON.stringify({ path: decodeURIComponent(location.pathname).replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, '<id>'), sameAsHistory: decodeURIComponent(location.pathname) === decodeURIComponent('$TP') })" | ab eval --stdin | jq -r .)" || at=""
+echo "     移った先: $at"
 check "起動の後に T3 Code のその会話へ移り、前の会話の文が出る" "$went" '{"thread":true,"said":true}'
 M="$(containers | head -1)"
 check "戻した記録が残る" "$(events repo-unparked | jq -c '[.[].repo]')" '["octo/park-check"]'
