@@ -62,8 +62,8 @@ The Worker, not the container, serves the files of the T3 Code page. When it bui
 ## Install
 
 ```sh
-git clone https://github.com/konaito/yonabe.git
-cd yonabe
+git clone https://github.com/konaito/action.git
+cd action
 bun install
 bun run setup
 ```
@@ -429,6 +429,7 @@ These old names still work. A later version will stop reading them, so move to t
 
 | Old name | New name | What to do |
 | --- | --- | --- |
+| The repository name `yonabe` | `action` | GitHub redirects the old URL. In your clone, run `git remote set-url origin <the new URL>` |
 | `.yonabe/tasks.json` in the repositories you run tasks in | `.action/tasks.json` | Move the file on the default branch. When both exist, only the new one is read |
 | The page at `/yonabe` | `/action` | Update your bookmarks. The old path sends you to the new one |
 | The OAuth redirect URL `/yonabe/oauth/callback` | `/action/oauth/callback` | For an MCP service where you pasted a client ID yourself, add the new redirect URL to the allowed list on the service's side. Until then you cannot reconnect that service. Connections you already have keep working |
