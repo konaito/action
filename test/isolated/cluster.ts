@@ -75,6 +75,8 @@ export type Said = { type: string; text: string; position: number };
 export type Thread = {
   threadId: string; title: string; branch: string; status: string; runCount: number; reply: string; failure: string; sent: string[]; killed: number; updatedAt: number;
   project?: string; worktree?: string; messages?: Said[];
+  /** t3 がスレッドに紐づけた PR。詳しく読んだときだけ返す */
+  pulls?: { repository: string; number: number; url: string; state: string }[];
 };
 export type Providers = { codex: boolean; antigravity: boolean };
 type Home = { environment: string; threads: Record<string, Thread>; repos: string[]; claude: Record<string, string>; providers?: Providers; t3Defaults?: string[] };
@@ -216,6 +218,7 @@ function tool(b: Box, name: string, args: Record<string, any>) {
   const head = (t: Thread) => ({
     threadId: t.threadId, projectId: t.project ?? "p", title: t.title, branch: t.branch, status: t.status, runCount: t.runCount, latestRunId: "run:1", itemCount: 1, pendingRequestCount: 0,
     worktreePath: t.worktree ?? `/home/node/.t3/worktrees/app/${t.threadId}`, link: `http://localhost:3780/threads/${b.home.environment}/${t.threadId}`, updatedAt: new Date(t.updatedAt).toISOString(), createdAt: new Date(t.updatedAt).toISOString(),
+    ...(t.pulls ? { pullRequests: t.pulls } : {}),
   });
   if (name === "t3_thread_list") return { threads: Object.values(b.home.threads).filter((t) => !args.titleContains || t.title.includes(args.titleContains)).map(head), nextCursor: null };
   if (name === "t3_project_list") return { projects: [{ id: "p", repositoryIdentity: { provider: "github", owner: "octo", name: "app" } }, { id: "scratch", workspaceRoot: "/home/node/.t3/scratch" }] };
@@ -300,7 +303,7 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
     github.comments.push({ issue: Number(commented), body: ((await req.json()) as { body: string }).body });
     return Response.json({ id: 1 }, { status: 201 });
   }
-  if (url.pathname === "/repos/octo/app") return Response.json({ full_name: "octo/app", private: true, default_branch: "main", archived: false });
+  if (url.pathname === "/repos/octo/app" || url.pathname === "/repos/octo/other") return Response.json({ full_name: url.pathname.slice(7), private: true, default_branch: "main", archived: false });
   if (url.pathname === "/repos/octo/app/branches/main") return Response.json({ name: "main", commit: { sha: github.head } });
   if (url.pathname === "/repos/octo/app/contents/.action/tasks.json") {
     github.reads.push(url.searchParams.get("ref") ?? "");

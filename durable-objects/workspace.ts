@@ -1219,9 +1219,13 @@ class WorkspaceObject extends DurableObject<Env> {
       await this.failLink(id, msg("environment_not_found"));
       return;
     }
+    const target = { threadId: done.threadId, path };
     await this.kv.put(`linkBy:${done.threadId}`, [id]);
-    const ready = await this.patchLink(id, { target: { threadId: done.threadId, path }, state: "ready", step: "done", readyAt: Date.now() }, "starting");
-    if (!ready) return;
+    const ready = await this.patchLink(id, { target, state: "ready", step: "done", readyAt: Date.now() }, "starting");
+    if (!ready) {
+      await this.patchLink(id, { target }, "reverted");
+      return;
+    }
     await this.note("link-ready", { link: id, repo: l.repo, container: unit, ...this.took.get(id), ms: Date.now() - l.createdAt });
     this.took.delete(id);
     this.ctx.waitUntil(this.writeLinks());
@@ -1329,7 +1333,7 @@ class WorkspaceObject extends DurableObject<Env> {
     const mainDown = !s || s.phase === "stopped";
     if (mainDown && up) await this.kv.put("entryAfter", { unit, at: Date.now() } satisfies EntryAfter);
     if (up) await this.fleet.stop(unit, "user");
-    if (!mainDown) return;
+    if (!mainDown) return void (await this.writeLinks());
     const r = await this.start(false);
     if (r.ok) {
       await this.kv.delete("entryAfter");
