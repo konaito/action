@@ -63,7 +63,7 @@ export function downstreamResponse(res: Response): Response {
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
 }
 
-// 手元の workerd 1.20261208.1 は、使い回しているコンテナの口への接続を、相手が閉じていなくても切ることがある。切れた接続に乗った要求はこの文で落ち、workerd は送り直さない（#2、docs/10-containers.md の「3780番への通信が切れる」）
+// コンテナの口への要求が、相手が接続を閉じていなくても、workerd の中でこの文の失敗になることがある。workerd は送り直さない（#2、docs/10-containers.md の「3780番への通信が切れる」）
 const PORT_CLOSED = /connection closed unexpectedly/i;
 export const portClosed = (e: unknown): e is Error => e instanceof Error && PORT_CLOSED.test(e.message);
 

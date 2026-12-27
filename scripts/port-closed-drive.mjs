@@ -7,10 +7,12 @@
 // keep は接続を使い回し（keep-alive）、fresh は要求ごとに接続を作る。vite は5秒使わない接続を閉じるので、手元からは fresh で送る。
 // tunnel:<ポート> は、workerd がコンテナの口へつなぐときと同じ道を、workerd を通さずに通る。ホストに出ているサイドカーの口に CONNECT し、
 // できた接続を workerd と同じく5秒まで使い回す。
-// 形は get、post、post0、post401、head、ws、abort、page のどれか。get は GET だけを送る。post は、同時に送るうちの半分を、本文のある POST（t3 の画面が送る
+// 形は get、post、fetch、post0、post401、head、ws、abort、page のどれか。get は GET だけを送る。post は、同時に送るうちの半分を、本文のある POST（t3 の画面が送る
 // /api/observability/v1/traces。t3 は本文の無い 204 で答える）にする。post0 は、その POST から本文を抜く。post401 は、POST の行き先を、t3 が本文のある 401 で
 // 答える /mcp にする。head は、半分を HEAD にする。ws は、前の回の WebSocket を閉じずに切ってから GET を送り、/ws を開く。abort は、数える GET の前に、同じ数の GET を送って
 // 応答を待たずに切る。page はその両方で、読み込みの途中でブラウザが画面を読み込み直すときの形になる。
+// fetch は、post と同じ組を node の fetch で送る。同時に送る組を前半と後半に分け、前半の応答を待ってすぐ後半を送る。接続は fetch が使い回すので、keep と fresh の違いは無い。
+// tunnel では fetch を使えないので、同じ組を http で送る。
 // failed は、最後まで待った要求のうち、応答が 500 以上か、応答が来なかった数。others はそのうちの、GET でない方の分。abandoned は途中で切った GET の数、answered はそのうち切る前に応答が来た数。
 // peerClosed は、こちらが閉じる前に相手が閉じた接続の数（fresh では数えない）。closeHeader は、応答に connection: close が付いた数
 import { randomBytes } from "node:crypto";
@@ -26,6 +28,7 @@ const SPAN = JSON.stringify({ resourceSpans: [{ resource: { attributes: [] }, sc
 const SHAPES = {
   get: {},
   post: { other: { method: "POST", path: TRACES, body: SPAN } },
+  fetch: { other: { method: "POST", path: TRACES, body: SPAN }, split: true, fetch: true },
   post0: { other: { method: "POST", path: TRACES, body: "" } },
   post401: { other: { method: "POST", path: "/mcp", body: SPAN } },
   head: { other: { method: "HEAD" } },
@@ -44,7 +47,8 @@ const ABORT_WITHIN_MS = 60;
 const WS_PATH = "/ws?orchestrationProtocol=2";
 const target = new URL(base);
 const bearer = process.env.T3_BEARER ? { authorization: `Bearer ${process.env.T3_BEARER}` } : {};
-const out = { n, failed: 0, statuses: {}, errors: {}, sockets: 0, peerClosed: mode === "fresh" ? null : 0, closeHeader: 0, ms: 0 };
+const viaFetch = Boolean(shape.fetch) && !tunnelPort;
+const out = { n, failed: 0, statuses: {}, errors: {}, sockets: 0, peerClosed: mode === "fresh" || viaFetch ? null : 0, closeHeader: 0, ms: 0 };
 if (shape.ws) out.ws = { opened: 0, refused: {}, errors: {} };
 if (shape.abort) Object.assign(out, { abandoned: 0, answered: 0 });
 if (shape.other) out.others = { method: shape.other.method, n: 0, failed: 0 };
@@ -93,6 +97,19 @@ async function once(path, lane, { abandonMs = null, other = null } = {}) {
     if (other) out.others.failed++;
   };
   if (other) out.others.n++;
+  if (viaFetch) {
+    const body = other?.body ?? null;
+    const headers = { "sec-fetch-dest": "empty", "sec-fetch-site": "same-origin", origin: target.origin, ...bearer, ...(body === null ? {} : { "content-type": "application/json" }) };
+    try {
+      const res = await fetch(new URL(other?.path ?? path, base), { method: other?.method ?? "GET", headers, ...(body === null ? {} : { body }) });
+      await res.arrayBuffer();
+      add(out.statuses, String(res.status));
+      if (res.status >= 500) fail(null);
+    } catch (e) {
+      fail(e.cause?.code ?? e.message);
+    }
+    return;
+  }
   let agent = shared;
   if (tunnelPort) {
     try {
@@ -182,7 +199,10 @@ for (let sent = 0; sent < n; ) {
   page?.destroy();
   const size = Math.min(conc, n - sent);
   if (shape.abort) await Promise.all(Array.from({ length: size }, (_, i) => once(paths[(sent + i) % paths.length], tunnelPort ? lanes[i] : null, { abandonMs: nextAbortMs() })));
-  await Promise.all(Array.from({ length: size }, (_, i) => once(paths[(sent + i) % paths.length], tunnelPort ? lanes[i] : null, { other: i % 2 === 1 ? (shape.other ?? null) : null })));
+  const send = (from, count) => Promise.all(Array.from({ length: count }, (_, k) => once(paths[(sent + from + k) % paths.length], tunnelPort ? lanes[from + k] : null, { other: (from + k) % 2 === 1 ? (shape.other ?? null) : null })));
+  const first = shape.split ? Math.floor(size / 2) : size;
+  await send(0, first);
+  if (first < size) await send(first, size - first);
   sent += size;
   if (shape.ws) page = await openWebSocket();
   if (gapMs && sent < n) await new Promise((r) => setTimeout(r, gapMs));
