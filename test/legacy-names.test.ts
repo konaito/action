@@ -1,15 +1,16 @@
-// 製品の名前が Yonabe だったときの名前を、外すと決めるまで受ける（#113）。古い名前を照らす試験は、このファイルと test/isolated/legacy-names-flow.ts にだけ置く
+// 製品の名前が Yonabe だったときの名前のうち、まだ受けるものと、外したもの（#113）。古い名前を照らす試験は、このファイルと test/isolated/legacy-names-flow.ts にだけ置く
 import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { markerIn } from "../client/chat.js";
-import { legacyCallbackUrl, legacyRoute, newOrLegacy, renamedPath, sandboxClassToKeep, tasksFileOrLegacy } from "../lib/legacy-names";
+import { movedLink, sandboxClassToKeep } from "../lib/legacy-names";
 import { render } from "../lib/messages";
+import { relay, type RelayDeps } from "../lib/relay";
 import { checkName } from "../lib/repo-env";
 import { parseRunRequest } from "../lib/runs";
 import legacyGate from "../middleware/03.legacy-names";
-import { configCopy, stateDir } from "../scripts/install-lib";
+import { configCopy, stateDir, Store } from "../scripts/install-lib";
 import { scan } from "../scripts/private-values";
 import { gitFiles, root } from "./files";
 
@@ -17,81 +18,59 @@ const ORIGIN = "https://app.example.com";
 const read = (p: string) => readFileSync(join(root, p), "utf8");
 const req = (path: string, method = "GET") => new Request(`${ORIGIN}${path}`, { method });
 
-test("古い道は、新しい道の同じ場所に当たる。似た名前の道は古い道でない", () => {
-  expect(renamedPath("/yonabe")).toBe("/action");
-  expect(renamedPath("/yonabe/api/status")).toBe("/action/api/status");
-  expect(renamedPath("/yonabe/links/l_abc")).toBe("/action/links/l_abc");
-  for (const p of ["/", "/action", "/action/api/status", "/yonabex", "/yonabe-env", "/x/yonabe", "/api/runs"]) expect([p, renamedPath(p)]).toEqual([p, null]);
+test("前の会話に残る、画面と戻す画面へのリンクだけを新しい道へ移す。ほかの古い道は受けない", () => {
+  expect(movedLink(req("/yonabe/links/l_abc"))).toBe("/action/links/l_abc");
+  expect(movedLink(req("/yonabe/links/l_abc?lang=ja"))).toBe("/action/links/l_abc?lang=ja");
+  expect(movedLink(req("/yonabe"))).toBe("/action");
+  expect(movedLink(req("/yonabe?lang=ja"))).toBe("/action?lang=ja");
+  for (const p of ["/yonabe", "/yonabe/links/l_abc"]) expect([p, movedLink(req(p, "POST"))]).toEqual([p, null]);
+  for (const p of ["/yonabex", "/yonabe/", "/yonabe/api/status", "/yonabe/api/links", "/yonabe/chat.js", "/yonabe/oauth/callback?state=s&code=c", "/yonabe/links/", "/yonabe/links/l_a/b", "/x/yonabe/links/l_a", "/action/links/l_abc", "/"])
+    expect([p, movedLink(req(p))]).toEqual([p, null]);
 });
 
-test("古い道の画面を開く GET だけ、住所ごと新しい道へ移す。fetch、POST、OAuth の戻りは、同じ要求のまま新しい道に渡す", () => {
-  expect(legacyRoute(req("/yonabe"))).toEqual({ to: "/action", move: true });
-  expect(legacyRoute(req("/yonabe?lang=ja"))).toEqual({ to: "/action?lang=ja", move: true });
-  expect(legacyRoute(req("/yonabe/links/l_abc"))).toEqual({ to: "/action/links/l_abc", move: true });
-  expect(legacyRoute(req("/yonabe/links/l_abc", "POST"))).toEqual({ to: "/action/links/l_abc", move: false });
-  expect(legacyRoute(req("/yonabe/api/status"))).toEqual({ to: "/action/api/status", move: false });
-  expect(legacyRoute(req("/yonabe/api/start", "POST"))).toEqual({ to: "/action/api/start", move: false });
-  expect(legacyRoute(req("/yonabe/chat.js?v=ja-1"))).toEqual({ to: "/action/chat.js", move: false });
-  expect(legacyRoute(req("/yonabe/oauth/callback?state=s&code=c"))).toEqual({ to: "/action/oauth/callback", move: false });
-  for (const p of ["/action", "/action/api/status", "/threads/x", "/"]) expect(legacyRoute(req(p))).toBeNull();
-});
-
-test("middleware は、古い道を1回だけ受け、新しい道と、渡し直した後の要求には触らない", async () => {
+test("middleware は、前の会話のリンクを302で移し、外した古い道は中継に渡す", async () => {
   const seen: string[] = [];
-  const through = async (r: Request, rewritten = false) => {
-    const c = {
-      req: { raw: r },
-      isRewritten: () => rewritten,
-      redirect: (to: string, status: number) => void seen.push(`redirect ${status} ${to}`),
-      rewrite: (to: string) => void seen.push(`rewrite ${to}`),
-    };
-    await (legacyGate as unknown as (c: unknown, next: () => Promise<void>) => Promise<unknown>)(c, async () => void seen.push(`next ${new URL(r.url).pathname}`));
+  const through = async (r: Request) => {
+    const c = { req: { raw: r }, redirect: (to: string, status: number) => void seen.push(`redirect ${status} ${to}`) };
+    await (legacyGate as unknown as (c: unknown, next: () => Promise<void>) => Promise<unknown>)(c, async () => void seen.push(`next ${r.method} ${new URL(r.url).pathname}`));
   };
+  await through(req("/yonabe/links/l_abc"));
   await through(req("/yonabe"));
   await through(req("/yonabe/api/stop", "POST"));
-  await through(req("/action/api/stop", "POST"));
-  await through(req("/yonabe/api/stop", "POST"), true);
-  expect(seen).toEqual(["redirect 302 /action", "rewrite /action/api/stop", "next /action/api/stop", "next /yonabe/api/stop"]);
+  await through(req("/yonabe/oauth/callback?state=s&code=c"));
+  expect(seen).toEqual(["redirect 302 /action/links/l_abc", "redirect 302 /action", "next POST /yonabe/api/stop", "next GET /yonabe/oauth/callback"]);
 });
 
-test("Access の検査と別のサイトからの要求の検査の後ろで、古い道を受ける", () => {
+test("外した古い道は、API と POST なら no_route の404になる。画面を開くと、main が止まっていれば /action へ移り、動いていれば t3 の画面になる", async () => {
+  const deps = (up: boolean): RelayDeps => ({
+    lang: "en",
+    ledger: { relayInfo: async () => ({ main: up ? { bearer: "b" } : null, environments: {}, up: [] }), environmentView: async () => null, suspect: async () => {} },
+    unit: () => ({ unitAccess: async () => null, unitSuspect: async () => {} }),
+    sandbox: async () => ({ running: async () => true, fetch: () => Promise.reject(new Error("the container must not be asked")) }),
+    assets: { fetch: async (path) => new Response(`asset ${path}`, { headers: { "content-type": "text/html" } }) },
+    transcript: async () => null,
+  });
+  const page = (path: string) => new Request(`${ORIGIN}${path}`, { headers: { accept: "text/html", "sec-fetch-dest": "document" } });
+  for (const r of [req("/yonabe/api/status"), req("/yonabe/api/stop", "POST"), req("/yonabe/chat.js")]) {
+    const res = await relay(r, deps(true));
+    expect([r.url, res.status, ((await res.json()) as { code: string }).code]).toEqual([r.url, 404, "no_route"]);
+  }
+  for (const path of ["/yonabe/oauth/callback?state=s&code=c"]) {
+    const down = await relay(page(path), deps(false));
+    expect([path, down.status, down.headers.get("location")]).toEqual([path, 302, "/action"]);
+    const up = await relay(page(path), deps(true));
+    expect([path, up.status, await up.text()]).toEqual([path, 200, expect.stringContaining("asset /index.html")]);
+  }
+});
+
+test("Access の検査と別のサイトからの要求の検査の後ろで、前の会話のリンクを受ける", () => {
   const order = ["00.egress.ts", "01.access.ts", "02.service-worker.ts", "03.legacy-names.ts"];
   const files = Bun.spawnSync(["ls", join(root, "middleware")]).stdout.toString().trim().split("\n");
   expect(files).toEqual(order);
 });
 
-test("古い戻り先で始めた同意は、古い戻り先のまま終える。新しい戻り先と、渡し直していない要求は null", () => {
-  expect(legacyCallbackUrl(new URL(`${ORIGIN}/yonabe/oauth/callback?state=s&code=c`))).toBe(`${ORIGIN}/yonabe/oauth/callback`);
-  expect(legacyCallbackUrl(new URL(`${ORIGIN}/action/oauth/callback?state=s`))).toBeNull();
-  expect(legacyCallbackUrl(new URL(`${ORIGIN}/yonabe/api/mcp/connect`))).toBeNull();
-  expect(legacyCallbackUrl(null)).toBeNull();
-  expect(read("routes/action/oauth/callback.ts")).toContain("redirectUri: legacyCallbackUrl(c.originalUrl()) ?? callbackUrl(c.req.url)");
-});
-
-test("新しい名前の物があればそれを、無くて古い名前の物があれば古い方を、どちらも無ければ新しい名前を使う", () => {
-  const pick = (has: string[]) => newOrLegacy("new", "old", (x) => has.includes(x));
-  expect([pick(["new", "old"]), pick(["new"]), pick(["old"]), pick([])]).toEqual(["new", "new", "old", "new"]);
-});
-
-test("決まった命令のファイルは、新しい道に無いときだけ古い道を読む。読めないときは古い道へ落とさない", async () => {
-  const from = (files: Record<string, string>) => {
-    const asked: string[] = [];
-    return { asked, read: async (path: string) => (asked.push(path), files[path] ?? null) };
-  };
-  const both = from({ ".action/tasks.json": "new", ".yonabe/tasks.json": "old" });
-  expect(await tasksFileOrLegacy(".action/tasks.json", both.read)).toEqual({ file: ".action/tasks.json", text: "new" });
-  expect(both.asked).toEqual([".action/tasks.json"]);
-  const old = from({ ".yonabe/tasks.json": "old" });
-  expect(await tasksFileOrLegacy(".action/tasks.json", old.read)).toEqual({ file: ".yonabe/tasks.json", text: "old" });
-  expect(old.asked).toEqual([".action/tasks.json", ".yonabe/tasks.json"]);
-  expect(await tasksFileOrLegacy(".action/tasks.json", from({}).read)).toEqual({ file: ".action/tasks.json", text: null });
-  const asked: string[] = [];
-  const broken = async (path: string): Promise<string | null> => {
-    asked.push(path);
-    throw new Error("unreadable");
-  };
-  await expect(tasksFileOrLegacy(".action/tasks.json", broken)).rejects.toThrow("unreadable");
-  expect(asked).toEqual([".action/tasks.json"]);
+test("OAuth の戻り先は、新しい道だけを使う", () => {
+  expect(read("routes/action/oauth/callback.ts")).toContain("redirectUri: callbackUrl(c.req.url)");
 });
 
 test("名前の形が違う task の断りには、新しい道を書く", () => {
@@ -99,15 +78,15 @@ test("名前の形が違う task の断りには、新しい道を書く", () =>
   expect("error" in r && render(r.error, "en")).toBe("octo/app: .action/tasks.json has no task named Bad Name");
 });
 
-test("決まった命令の run は、古い道にだけファイルがある repo でも受ける（test/isolated/legacy-names-flow.ts）", async () => {
+test("決まった命令の run は、古い道にだけファイルがある repo では断る（test/isolated/legacy-names-flow.ts）", async () => {
   const p = Bun.spawn([process.execPath, "test", "./test/isolated/legacy-names-flow.ts"], { cwd: root, stdout: "pipe", stderr: "pipe" });
   const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
   expect(code, `${out}\n${err}`).toBe(0);
 }, 60_000);
 
-test("環境変数の名前は、新しい接頭辞も古い接頭辞も予約のままにする", () => {
-  for (const name of ["ACTION_TASK", "action_x", "YONABE_TASK", "yonabe_x"]) expect([name, checkName(name)?.code]).toEqual([name, "env_name_reserved"]);
-  expect(checkName("ACTIONS_TOKEN")).toBeNull();
+test("環境変数の名前は、新しい接頭辞だけを予約する", () => {
+  for (const name of ["ACTION_TASK", "action_x"]) expect([name, checkName(name)?.code]).toEqual([name, "env_name_reserved"]);
+  for (const name of ["ACTIONS_TOKEN", "YONABE_TASK"]) expect([name, checkName(name)]).toEqual([name, null]);
 });
 
 test("会話の目印は、新しい道の形も、移す前の道の形も読む", () => {
@@ -117,44 +96,41 @@ test("会話の目印は、新しい道の形も、移す前の道の形も読�
   expect(read("client/chat.js")).toContain(`bubble?.querySelector(MARKER_LINK)`);
 });
 
-test("setup の控えは、古い置き場しか無ければそこを使い続け、新しい置き場があればそちらを使う", () => {
+test("setup の控えは、新しい置き場と新しい名前だけを使う。古い置き場には触らない", () => {
   const home = mkdtempSync(join(tmpdir(), "names-home-"));
   const before = process.env.XDG_CONFIG_HOME;
   process.env.XDG_CONFIG_HOME = home;
   try {
-    expect(stateDir("fresh")).toBe(join(home, "action", "fresh"));
     mkdirSync(join(home, "yonabe", "old"), { recursive: true });
-    expect(stateDir("old")).toBe(join(home, "yonabe", "old"));
-    mkdirSync(join(home, "action", "old"), { recursive: true });
+    writeFileSync(join(home, "yonabe", "old", "yonabe.config.json"), "{}");
     expect(stateDir("old")).toBe(join(home, "action", "old"));
+    expect(configCopy(join(home, "yonabe", "old"))).toBe(join(home, "yonabe", "old", "action.config.json"));
+    expect(new Store("old", "a").state).toEqual({ version: 1, name: "old", accountId: "a" });
   } finally {
     if (before === undefined) delete process.env.XDG_CONFIG_HOME;
     else process.env.XDG_CONFIG_HOME = before;
   }
 });
 
-test("控えの中の設定の写しは、前の版の setup が置いた名前でも読む", () => {
-  const dir = mkdtempSync(join(tmpdir(), "names-copy-"));
-  expect(configCopy(dir)).toBe(join(dir, "action.config.json"));
-  writeFileSync(join(dir, "yonabe.config.json"), "{}");
-  expect(configCopy(dir)).toBe(join(dir, "yonabe.config.json"));
-  writeFileSync(join(dir, "action.config.json"), "{}");
-  expect(configCopy(dir)).toBe(join(dir, "action.config.json"));
+test("控えの無い導入で setup を流すと、Worker が既にあるので、何も作らずに止まる", () => {
+  const setup = read("scripts/setup.ts");
+  const stop = setup.indexOf("if (worker && worker.id !== st().workerId) throw new Stop(");
+  expect(stop).toBeGreaterThan(0);
+  for (const write of ["remember();", 'store.write("master-key"']) expect([write, setup.indexOf(write) > stop]).toEqual([write, true]);
 });
 
-test("台本が読む設定ファイルも、新しい名前を先に見て、無ければ古い名前を見る", () => {
+test("台本は、古い名前の設定ファイルしか無ければ、設定が無いと言って止まる", () => {
   const dir = mkdtempSync(join(tmpdir(), "names-config-"));
   mkdirSync(join(dir, "scripts"));
   writeFileSync(join(dir, "scripts", "config.sh"), read("scripts/config.sh"));
   const picked = () => {
-    const p = Bun.spawnSync(["bash", "-c", '. scripts/config.sh; printf %s "${_y##*/}"'], { cwd: dir, env: { PATH: process.env.PATH ?? "", AC_URL: "http://localhost:1" } });
-    return [p.exitCode, p.stdout.toString()];
+    const p = Bun.spawnSync(["bash", "-c", '. scripts/config.sh; printf %s "$ACTION_NAME"'], { cwd: dir, env: { PATH: process.env.PATH ?? "" } });
+    return [p.exitCode, p.stdout.toString(), p.stderr.toString().trim()];
   };
-  expect(picked()).toEqual([0, "action.config.json"]);
   writeFileSync(join(dir, "yonabe.config.json"), JSON.stringify({ name: "old" }));
-  expect(picked()).toEqual([0, "yonabe.config.json"]);
+  expect(picked()).toEqual([1, "", "action.config.json が無い。先に bun run setup を流す"]);
   writeFileSync(join(dir, "action.config.json"), JSON.stringify({ name: "new" }));
-  expect(picked()).toEqual([0, "action.config.json"]);
+  expect(picked()).toEqual([0, "new", ""]);
 });
 
 test("setup は Durable Object のクラス名を設定に書く。Worker がもうあって名前の無い導入には、前の既定を書く", () => {
@@ -165,10 +141,10 @@ test("setup は Durable Object のクラス名を設定に書く。Worker がも
   expect(read("scripts/setup.ts")).toContain("sandboxClass: sandboxClassToKeep(given.names?.sandboxClass, Boolean(worker), namesOf(given).sandboxClass)");
 });
 
-test("gitignore は、設定ファイルの新しい名前も古い名前も無視する", () => {
-  const lines = read(".gitignore").split("\n");
-  expect(lines).toContain("action.config.json");
-  expect(lines).toContain("yonabe.config.json");
+test("名前を変え忘れた設定ファイルも、gitignore が無視する。見本は無視しない", () => {
+  if (!gitFiles()) return;
+  const ignored = (f: string) => Bun.spawnSync(["git", "check-ignore", "-q", "--no-index", f], { cwd: root }).exitCode;
+  expect(["action.config.json", "yonabe.config.json", "action.config.example.json"].map(ignored)).toEqual([0, 0, 1]);
 });
 
 test("個人の値の検査は、clone の URL の repo の名前を、改名の前の形でも後の形でも通す", () => {
@@ -180,18 +156,15 @@ test("個人の値の検査は、clone の URL の repo の名前を、改名の
   expect(found("git clone https://github.com/someone/other.git")).toEqual(["README.md:1 .private-values の 1 番目", "README.md 名前を残すと決めた行が無い: git clone https://github.com/{name}/{repo}.git"]);
 });
 
-// ---- 古い名前を置いてよい場所の一覧。ここに無い場所に古い名前が残っていれば、下の試験が落ちる。受ける口を外すときは、この一覧も消す
+// ---- 古い名前を置いてよい場所の一覧。ここに無い場所に古い名前が残っていれば、下の試験が落ちる。受ける口を外したら、その行も消す
 const WHOLE_FILES = ["lib/legacy-names.ts", "test/legacy-names.test.ts", "test/isolated/legacy-names-flow.ts", "test/fixtures/one-container.json"];
 const CLONE = [/^git clone https:\/\/github\.com\/[\w-]+\/yonabe\.git$/, /^cd yonabe$/];
 const KEPT_LINES: Record<string, RegExp[]> = {
-  ".gitignore": [/^yonabe\.config\.json$/],
   "CLAUDE.md": [/^- `lib\/legacy-names\.ts`は、/],
   "README.md": CLONE,
   "README.ja.md": CLONE,
   "client/chat.js": [/^\/\/ 製品の名前が Yonabe だったときに始めた会話/, /^const MARKER = /, /^const MARKER_LINK = /],
-  "container/action-env.sh": [/^RESERVED_PREFIX="/],
   "docs/07-mcp-gateway.md": [/持ち主の環境で確かめた（2026-12-17）/],
-  "scripts/config.sh": [/^# 製品の名前が Yonabe だったときの設定ファイル/, /^\[ -f "\$_y" \] \|\| \[ ! -f "\$_r\/yonabe\.config\.json" \]/],
   "scripts/private-values.ts": [/^const REPO = /],
   "scripts/startup-stages.sh": [/\/tmp\/yonabe-docker\.lock/],
 };
@@ -241,9 +214,11 @@ test("古い名前の検査は、一覧に無い場所の名前と、一覧に�
     for (const [f, body] of Object.entries(files)) writeFileSync(join(dir, f), body);
     return strayOldNames(dir, Object.keys(files));
   };
-  expect(put({ ".gitignore": "node_modules\nyonabe.config.json\n" })).toEqual([]);
-  expect(put({ ".gitignore": "yonabe.config.json\nYonabe.log\n" })).toEqual([".gitignore:2"]);
-  expect(put({ ".gitignore": "node_modules\n" })).toEqual([".gitignore no line for /^yonabe\\.config\\.json$/"]);
+  const lock = "lockf -k /tmp/yonabe-docker.lock true\n";
+  mkdirSync(join(dir, "scripts"));
+  expect(put({ "scripts/startup-stages.sh": `set -e\n${lock}` })).toEqual([]);
+  expect(put({ "scripts/startup-stages.sh": `${lock}Yonabe\n` })).toEqual(["scripts/startup-stages.sh:2"]);
+  expect(put({ "scripts/startup-stages.sh": "set -e\n" })).toEqual(["scripts/startup-stages.sh no line for /\\/tmp\\/yonabe-docker\\.lock/"]);
   expect(put({ "notes.md": "ok\nthe YONABE_TASK variable\n" })).toEqual(["notes.md:2"]);
   expect(put({ "yonabe.md": "ok\n" })).toEqual(["yonabe.md (the path)"]);
   const readme = "# x\ngit clone https://github.com/someone/yonabe.git\ncd yonabe\n### Updating from Yonabe\nold `/yonabe`\n## Remove\n";

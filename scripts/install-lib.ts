@@ -6,12 +6,11 @@ import { request } from "node:https";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline/promises";
-import { LEGACY_CONFIG, LEGACY_STATE_DIR, newOrLegacy } from "../lib/legacy-names";
 import { hostOf, parseSettings, type Settings } from "../lib/settings";
 
 export const ROOT = join(import.meta.dir, "..");
 export const CONFIG_NAME = "action.config.json";
-export const CONFIG = newOrLegacy(join(ROOT, CONFIG_NAME), join(ROOT, LEGACY_CONFIG), existsSync);
+export const CONFIG = join(ROOT, CONFIG_NAME);
 export const LOCK = join(ROOT, "void.lock.json");
 const BIN = join(ROOT, "node_modules", ".bin");
 export const SECRET = "AGENT_CLOUD_SECRET";
@@ -68,11 +67,8 @@ export type State = {
   imageTags?: string[];
 };
 
-export function stateDir(name: string) {
-  const home = process.env.XDG_CONFIG_HOME || join(homedir(), ".config");
-  return newOrLegacy(join(home, "action", name), join(home, LEGACY_STATE_DIR, name), existsSync);
-}
-export const configCopy = (dir: string) => newOrLegacy(join(dir, CONFIG_NAME), join(dir, LEGACY_CONFIG), existsSync);
+export const stateDir = (name: string) => join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "action", name);
+export const configCopy = (dir: string) => join(dir, CONFIG_NAME);
 export function writeAtomic(path: string, text: string, mode = 0o600) {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(`${path}.tmp`, text, { mode });

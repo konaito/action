@@ -425,16 +425,16 @@ To update from another computer, copy `~/.config/action/<name>/` there, then run
 
 This project used to be called Yonabe. It is now action, written in lowercase.
 
-These old names still work. A later version will stop reading them, so move to the new names when you update. Issue #113 will say when.
+The old names are no longer read. If you installed this as Yonabe, press **Save and stop** and finish the steps in this table before you update.
 
 | Old name | New name | What to do |
 | --- | --- | --- |
-| `.yonabe/tasks.json` in the repositories you run tasks in | `.action/tasks.json` | Move the file on the default branch. When both exist, only the new one is read |
-| The page at `/yonabe` | `/action` | Update your bookmarks. The old path sends you to the new one |
+| `.yonabe/tasks.json` in the repositories you run tasks in | `.action/tasks.json` | Move the file on the default branch. Until you do, task runs for that repository are refused with `400` `task_invalid` |
+| The page at `/yonabe` | `/action` | Reload any page you left open. The API under the old path answers `404`. Links to `/yonabe` and `/yonabe/links/...` in earlier conversations still send you to the new path |
 | The OAuth redirect URL `/yonabe/oauth/callback` | `/action/oauth/callback` | For an MCP service where you pasted a client ID yourself, add the new redirect URL to the allowed list on the service's side. Until then you cannot reconnect that service. Connections you already have keep working |
-| `yonabe.config.json` | `action.config.json` | Rename the file. When both exist, only the new one is read |
-| `~/.config/yonabe/<name>/` | `~/.config/action/<name>/` | Move the whole folder. Until you do, the old folder is used |
-| Names starting with `YONABE_` cannot be used for repository environment variables | Names starting with `ACTION_` cannot be used either | Rename any variable that starts with `ACTION_`, on the page and in the `env` list of `tasks.json` |
+| `yonabe.config.json` | `action.config.json` | Rename the file. If you do not, `bun run setup` carries on as if there were no config |
+| `~/.config/yonabe/<name>/` | `~/.config/action/<name>/` | Move the whole folder. If it holds a `yonabe.config.json`, rename that to `action.config.json`. Your copy of the key (`master-key`) is in this folder, so do not delete it. Until you move it, `bun run setup` stops because the Worker already exists, and `bun run teardown` deletes nothing |
+| Names starting with `YONABE_` cannot be used for repository environment variables | Names starting with `ACTION_` | Rename any variable that starts with `ACTION_`, on the page and in the `env` list of `tasks.json` |
 | Branches named `yonabe/...` | `action/...` | New runs push to `action/...`. Update anything of yours that matches the old prefix, such as branch rules and workflow filters |
 | `yonabe-env` and `yonabe-project` in the container | `action-env` and `action-project` | Update notes in your repositories that tell Claude Code to run the old commands |
 | `~/.cache/yonabe/t3/` | `~/.cache/action/t3/` | Delete the old folder. The next build downloads the T3 Code release again |

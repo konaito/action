@@ -425,16 +425,16 @@ T3 Codeの版が変わった更新では、最初のビルドでT3 Codeのreleas
 
 このプロジェクトは、前はYonabeという名前でした。今の名前はactionで、小文字で書きます。
 
-次の古い名前は、今も使えます。後の版で読むのをやめるので、更新のときに新しい名前へ移してください。やめる時期は、issueの#113に書きます。
+古い名前は、もう読みません。Yonabeの名前で入れた導入は、更新の前に「保存して止める」を押し、次の表の作業を終えてください。
 
 | 古い名前 | 新しい名前 | すること |
 | --- | --- | --- |
-| 決まった命令を置くrepoの`.yonabe/tasks.json` | `.action/tasks.json` | 既定のブランチでファイルを移します。両方があるときは、新しい方だけを読みます |
-| 画面の`/yonabe` | `/action` | しおりを直します。古い道を開くと、新しい道へ移ります |
+| 決まった命令を置くrepoの`.yonabe/tasks.json` | `.action/tasks.json` | 既定のブランチでファイルを移します。移すまで、そのrepoの決まった命令のrunは`400`の`task_invalid`で断られます |
+| 画面の`/yonabe` | `/action` | 開いたままの画面を読み込み直します。古い道のAPIは`404`を返します。前の会話に残る`/yonabe`と`/yonabe/links/…`のリンクは、今も新しい道へ移ります |
 | OAuthの戻り先`/yonabe/oauth/callback` | `/action/oauth/callback` | client idを自分で貼ったMCPのサービスでは、サービスの側の許可リストに新しい戻り先を足します。足すまで、そのサービスはつなぎ直せません。つないである接続は、そのまま動きます |
-| `yonabe.config.json` | `action.config.json` | ファイルの名前を変えます。両方があるときは、新しい方だけを読みます |
-| `~/.config/yonabe/<名前>/` | `~/.config/action/<名前>/` | ディレクトリごと移します。移すまでは、古い置き場を使い続けます |
-| repoの環境変数に使えない、`YONABE_`で始まる名前 | `ACTION_`で始まる名前も使えません | `ACTION_`で始まる変数があれば、画面と`tasks.json`の`env`の両方で、別の名前に変えます |
+| `yonabe.config.json` | `action.config.json` | ファイルの名前を変えます。変えずに`bun run setup`を流すと、設定が無いものとして進みます |
+| `~/.config/yonabe/<名前>/` | `~/.config/action/<名前>/` | ディレクトリごと移します。中に`yonabe.config.json`があれば、`action.config.json`に変えます。鍵の控え（`master-key`）もここにあるので、消さないでください。移すまで、`bun run setup`は「Workerがもうある」と言って止まり、`bun run teardown`は何も消しません |
+| repoの環境変数に使えない、`YONABE_`で始まる名前 | `ACTION_`で始まる名前 | `ACTION_`で始まる変数があれば、画面と`tasks.json`の`env`の両方で、別の名前に変えます |
 | `yonabe/…`という名前のブランチ | `action/…` | 新しいrunは`action/…`へpushします。ブランチの決まりやworkflowの絞り込みで古い接頭辞を見ているものを直します |
 | コンテナの中の`yonabe-env`と`yonabe-project` | `action-env`と`action-project` | repoの文書でClaude Codeに古い命令を流すよう書いていれば、直します |
 | `~/.cache/yonabe/t3/` | `~/.cache/action/t3/` | 古いディレクトリを消します。次のビルドで、T3 Codeのreleaseをもう一度落とします |
