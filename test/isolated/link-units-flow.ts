@@ -1,12 +1,15 @@
 // No project の会話から始める repo の会話を、専用の台で動かす（#63、docs/08 の「台で始める」）。台帳と台を別々の Durable Object として動かす
 import { beforeEach, expect, test } from "bun:test";
-import { api, boxOf, clock, endTurn, github, MIN, node, pass, phaseOf, post, reset, run, stored, until, type Thread } from "./cluster";
+import { api, boxOf, clock, endTurn, github, idle, MIN, node, pass, phaseOf, post, reset, run, stored, until, type Thread } from "./cluster";
 import { publicView, type StoredLink } from "../../lib/links";
 
 const { containerOf } = await import("../../lib/container");
 const { relay } = await import("../../lib/relay");
 
-type View = { link: (Omit<StoredLink, "error"> & { error: { code: string; args?: Record<string, unknown> } | null; unit?: true }) | null; role: string | null; previous?: { role: string; text: string }[]; after?: { turns: number; branch: string | null; changes: boolean } | null };
+type View = {
+  link: (Omit<StoredLink, "error"> & { error: { code: string; args?: Record<string, unknown> } | null; unit?: true }) | null; role: string | null; previous?: { role: string; text: string }[];
+  after?: { turns: number; branch: string | null; pr: { number: number; url: string } | null; changes: boolean } | null;
+};
 type Ledger = {
   linkOf(thread: string): Promise<View>;
   revertLink(id: string): Promise<{ ok: boolean; path?: string }>;
@@ -23,16 +26,20 @@ async function mainUp() {
   await until("main running", () => phaseOf("main") === "running");
 }
 /** main に No project の会話を置き、Claude が action-project start を流した形にする */
-function ask(said: { user: string; assistant: string } = { user: "ShopApp の続きをやろう", assistant: "octo/app のことだと判断しました。" }): Thread {
+function ask(said: { user?: string; assistant?: string; thread?: string; repo?: string } = {}): Thread {
+  const { user = "ShopApp の続きをやろう", assistant = "octo/app のことだと判断しました。", thread = SRC, repo = "octo/app" } = said;
   const t: Thread = {
-    threadId: SRC, title: "続き", branch: "", status: "completed", runCount: 1, reply: "", failure: "", sent: [], killed: 0, updatedAt: clock(), project: "scratch", worktree: SCRATCH,
-    messages: [{ type: "user_message", text: said.user, position: 0 }, { type: "assistant_message", text: said.assistant, position: 1 }],
+    threadId: thread, title: "続き", branch: "", status: "completed", runCount: 1, reply: "", failure: "", sent: [], killed: 0, updatedAt: clock(), project: "scratch", worktree: `${SCRATCH}-${thread}`,
+    messages: [{ type: "user_message", text: user, position: 0 }, { type: "assistant_message", text: assistant, position: 1 }],
   };
-  boxOf("main").home.threads[SRC] = t;
-  boxOf("main").starts.push({ repo: "octo/app", reason: "題が一致した", thread: SRC });
+  boxOf("main").home.threads[thread] = t;
+  boxOf("main").starts.push({ repo, reason: "題が一致した", thread });
   return t;
 }
-const ready = () => until("link ready", () => linkOf()?.state === "ready");
+const ready = (thread = SRC) => until(`link of ${thread} ready`, () => linkOf(thread)?.state === "ready");
+const SRC2 = "t-src2";
+const listed = async () => (await api.history({})).sessions.map((s) => s.threadId).sort();
+const stoppedUnit = (id: string) => until(`${id} stopped`, () => phaseOf(`container:${id}`) === "stopped" && !units().includes(id));
 
 beforeEach(() => reset({ MAX_CONTAINERS: "2" }));
 
@@ -233,4 +240,177 @@ test("main のコンテナが止まっているとき、main の environmentId �
   expect(await res.text()).toContain(boxOf("main").home.environment);
   const plain = await relay(new Request("https://action.example.com/", { headers: { accept: "text/html", "sec-fetch-dest": "document" } }), deps);
   expect(plain.status).toBe(302);
+});
+
+// ---- #9 で確かめていなかった場面。対象の会話は必ず専用の台で起きる（#96）
+
+test("台数3では、2つの No project の会話から、始める途中を重ねて別々の repo の会話を始められる", async () => {
+  await reset({ MAX_CONTAINERS: "3" });
+  await mainUp();
+  ask();
+  ask({ thread: SRC2, repo: "octo/other", user: "Other の README を読んで", assistant: "octo/other のことだと判断しました。" });
+  await ledger.linkOf(SRC);
+  const [a, b] = [linkOf()!, linkOf(SRC2)!];
+  expect([a.state, b.state]).toEqual(["starting", "starting"]);
+  expect(units().sort()).toEqual([a.container!, b.container!].sort());
+  expect([stored(`unitRepo:${a.container}`), stored(`unitRepo:${b.container}`)]).toEqual([{ repo: "octo/app" }, { repo: "octo/other" }]);
+  await ready();
+  await ready(SRC2);
+  const [x, y] = [linkOf()!, linkOf(SRC2)!];
+  expect([boxOf(x.container!).home.repos, boxOf(y.container!).home.repos, boxOf("main").home.repos]).toEqual([["octo/app"], ["octo/other"], []]);
+  expect(Object.keys(boxOf(x.container!).home.threads)).toEqual([x.target!.threadId]);
+  expect(Object.keys(boxOf(y.container!).home.threads)).toEqual([y.target!.threadId]);
+  expect(x.target!.path).toContain(boxOf(x.container!).home.environment);
+  expect(y.target!.path).toContain(boxOf(y.container!).home.environment);
+  expect(boxOf(y.container!).home.threads[y.target!.threadId].messages![0].text).toContain("Other の README を読んで");
+  expect(boxOf(y.container!).home.threads[y.target!.threadId].messages![0].text).not.toContain("ShopApp");
+  expect((await ledger.linkOf(SRC)).link?.target?.threadId).toBe(x.target!.threadId);
+  expect((await ledger.linkOf(SRC2)).link?.target?.threadId).toBe(y.target!.threadId);
+});
+
+test("台数2では、2つ目の No project の会話は枠が無くて始まらず、1つ目を戻すと頼み直せる", async () => {
+  await mainUp();
+  ask();
+  ask({ thread: SRC2, repo: "octo/other" });
+  await ledger.linkOf(SRC);
+  const first = linkOf()!;
+  expect(linkOf(SRC2)).toMatchObject({ state: "failed", error: { code: "link_container_limit", args: { max: 2, main: 1, runs: 0, chats: 1 } } });
+  expect(units()).toEqual([first.container!]);
+  await ready();
+  expect(await ledger.revertLink(first.id)).toEqual({ ok: true, path: first.source.path });
+  await stoppedUnit(first.container!);
+  await pass(MIN);
+  ask({ thread: SRC2, repo: "octo/other" });
+  await ledger.linkOf(SRC2);
+  await ready(SRC2);
+  expect(boxOf(linkOf(SRC2)!.container!).home.repos).toEqual(["octo/other"]);
+});
+
+test("対象の会話が PR を出すと、台の見回りの後、戻す確認に PR の番号とブランチが出る", async () => {
+  await mainUp();
+  ask();
+  await ledger.linkOf(SRC);
+  await ready();
+  const l = linkOf()!;
+  const target = boxOf(l.container!).home.threads[l.target!.threadId];
+  expect((await ledger.linkOf(target.threadId)).after).toMatchObject({ pr: null });
+  target.pulls = [{ repository: "octo/app", number: 31, url: "https://github.com/octo/app/pull/31", state: "open" }];
+  target.updatedAt = clock();
+  await pass(2 * MIN);
+  expect((await ledger.linkOf(target.threadId)).after).toMatchObject({ branch: l.branch, pr: { number: 31, url: "https://github.com/octo/app/pull/31" } });
+});
+
+test("repo の環境変数は、チャットから始めた会話の台にも入り、後から保存した値も届く", async () => {
+  expect(await api.setRepoEnv("octo/app", "API_KEY", "v1")).toMatchObject({ ok: true });
+  await mainUp();
+  ask();
+  await ledger.linkOf(SRC);
+  await ready();
+  const unit = boxOf(linkOf()!.container!);
+  const given = () => JSON.parse(unit.given.get("repo-env.mjs put")!.AGENT_CLOUD_REPO_ENV);
+  expect(unit.log.filter((x) => x === "repo-env.mjs put").length).toBe(1);
+  expect(given()).toEqual({ API_KEY: "v1" });
+  expect(await api.setRepoEnv("octo/app", "REGION", "v2")).toMatchObject({ ok: true });
+  await idle();
+  expect(given()).toEqual({ API_KEY: "v1", REGION: "v2" });
+});
+
+test("台を起こしている途中で戻すと、対象の会話を作らずに台を止め、元の会話だけが残る", async () => {
+  await mainUp();
+  ask();
+  await ledger.linkOf(SRC);
+  const l = linkOf()!;
+  expect(phaseOf(`container:${l.container}`)).toBe("starting");
+  expect(await ledger.revertLink(l.id)).toEqual({ ok: true, path: l.source.path });
+  await stoppedUnit(l.container!);
+  await pass(2 * MIN);
+  expect(linkOf()).toMatchObject({ state: "reverted", target: null });
+  expect(boxOf(l.container!).log).not.toContain("t3 thread start");
+  expect(phaseOf("main")).toBe("running");
+  expect(await listed()).toEqual([SRC]);
+  expect(await ledger.hiddenThreads()).toEqual([]);
+});
+
+test("台が会話を起こしている最中に戻すと、起きた対象の会話を履歴に出さない", async () => {
+  await mainUp();
+  ask();
+  await ledger.linkOf(SRC);
+  const l = linkOf()!;
+  const unit = boxOf(l.container!);
+  unit.during.set("t3 thread start", async () => {
+    unit.during.delete("t3 thread start");
+    expect(await ledger.revertLink(l.id)).toEqual({ ok: true, path: l.source.path });
+  });
+  await stoppedUnit(l.container!);
+  await pass(2 * MIN);
+  expect(unit.log).toContain("t3 thread start");
+  expect(linkOf()).toMatchObject({ state: "reverted", target: { threadId: Object.keys(unit.home.threads)[0] } });
+  expect(await listed()).toEqual([SRC]);
+  expect((await ledger.linkOf(SRC)).link).toMatchObject({ state: "reverted" });
+});
+
+test("対象のターンの途中で戻すと、台を保存して止め、履歴には元の会話だけを出す", async () => {
+  await mainUp();
+  ask();
+  await ledger.linkOf(SRC);
+  await ready();
+  const l = linkOf()!;
+  const unit = boxOf(l.container!);
+  expect(unit.home.threads[l.target!.threadId].status).toBe("running");
+  await pass(2 * MIN);
+  expect(await listed()).toEqual([l.target!.threadId]);
+  expect(await ledger.revertLink(l.id)).toEqual({ ok: true, path: l.source.path });
+  expect(await ledger.revertLink(l.id)).toEqual({ ok: true, path: l.source.path });
+  await stoppedUnit(l.container!);
+  expect(unit.log.filter((x) => x === "state.mjs save").length).toBeGreaterThan(0);
+  expect(phaseOf("main")).toBe("running");
+  expect(await listed()).toEqual([SRC]);
+});
+
+test("戻すと、戻した repo を、入口の候補の道具が読むファイルにすぐ書く", async () => {
+  const back = () => JSON.parse(boxOf("main").tmp.get("/tmp/agent-cloud/project-links.json.tmp") ?? "{}").back;
+  await mainUp();
+  ask();
+  await ledger.linkOf(SRC);
+  await ready();
+  await idle();
+  expect(back()).toEqual({});
+  const l = linkOf()!;
+  expect(await ledger.revertLink(l.id)).toEqual({ ok: true, path: l.source.path });
+  expect(back()).toEqual({ [SRC]: ["octo/app"] });
+  await stoppedUnit(l.container!);
+  await pass(MIN);
+  ask();
+  await ledger.linkOf(SRC);
+  const again = linkOf()!;
+  expect(again.id).not.toBe(l.id);
+  expect(await ledger.revertLink(again.id)).toEqual({ ok: true, path: l.source.path });
+  expect(back()).toEqual({ [SRC]: ["octo/app"] });
+});
+
+// 元の会話のターンが動いている間、main の alarm は実時間で待つ。この試験の時計は進まないので、待つ段に戻った所でターンを終える
+test("起こしている途中に元の会話へ続きを送ると、続きのターンの終わりを待ってから起こし、続きも引き継ぐ", async () => {
+  await mainUp();
+  const t = ask();
+  await ledger.linkOf(SRC);
+  await until("the unit is told", () => linkOf()!.step === "launch");
+  const unit = linkOf()!.container!;
+  expect(linkOf()!.launches).toBe(0);
+  Object.assign(t, { status: "running", runCount: 2 });
+  t.messages!.push({ type: "user_message", text: "あと、好きな色は青だと覚えておいて", position: 2 });
+  await until("back to waiting", () => linkOf()!.step === "wait");
+  expect(linkOf()).toMatchObject({ state: "starting", launches: 0, target: null });
+  expect(boxOf(unit).log).not.toContain("t3 thread start");
+  t.messages!.push({ type: "assistant_message", text: "覚えました。", position: 3 });
+  endTurn(t);
+  await ready();
+  const done = linkOf()!;
+  expect([done.container, done.upTo, done.launches]).toEqual([unit, 3, 1]);
+  expect(Object.keys(boxOf(unit).home.threads)).toEqual([done.target!.threadId]);
+  expect((await ledger.linkOf(done.target!.threadId)).previous).toEqual([
+    { role: "user", text: "ShopApp の続きをやろう" },
+    { role: "assistant", text: "octo/app のことだと判断しました。" },
+    { role: "user", text: "あと、好きな色は青だと覚えておいて" },
+    { role: "assistant", text: "覚えました。" },
+  ]);
 });
