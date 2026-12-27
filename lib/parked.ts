@@ -261,6 +261,7 @@ export class Parking {
       session,
     };
     await this.kv.put("parked", [...(await this.list()), entry]);
+    let dropping = false;
     try {
       const packed = await this.container.parkPack(key, looked.paths);
       if (!packed.ok) {
@@ -282,13 +283,15 @@ export class Parking {
       const t2 = Date.now();
       await this.patch(id, (p) => ({ ...p, paths: packed.paths, bytes: packed.bytes, size: packed.size, sha256, state: "packed" }));
       await this.skip(root, null);
+      dropping = true;
       if (!(await this.drop({ ...entry, paths: packed.paths }))) return false;
       await this.note("repo-parked", { repo, size: packed.size, bytes: packed.bytes, packMs: packed.ms, putMs: t1 - t0, verifyMs: t2 - t1, dropMs: Date.now() - t2 });
       return true;
     } catch (e) {
-      await this.note("repo-park-failed", { repo, error: message(e) });
+      await this.note("repo-park-failed", { repo, error: message(e) }).catch(() => {});
       await this.skip(root, "failed").catch(() => {});
-      await this.discard(entry).catch(() => {});
+      // 外し始めた後は、R2 の物がただ1つの写しかもしれない。packed の控えは、停止のやり直しか次の起動が片付ける
+      if (!dropping) await this.discard(entry).catch(() => {});
       return false;
     }
   }

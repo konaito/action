@@ -322,6 +322,40 @@ test("ホームから外せなかった回は、R2 の物を残す。次の起�
   expect([...home.keys()]).toEqual([]);
 });
 
+test("ホームから外した後に控えを書けなかった回も、R2 の物を消さない。やり直しで分けた物になる", async () => {
+  let dropped = false;
+  const failing = {
+    ...kv,
+    put: async (k: string, v: unknown) => {
+      if (k === "parked" && !dropped && home.size === 0) {
+        dropped = true;
+        throw new Error("storage failed");
+      }
+      await kv.put(k, v);
+    },
+  };
+  const env = { AGENT_CLOUD_SECRET: SECRET, STORAGE: {} as never };
+  await stop(new Parking(failing as never, env, container, async (event, data) => void notes.push([event, data])));
+  expect(dropped).toBe(true);
+  expect(list().map((p) => p.state)).toEqual(["packed"]);
+  expect(r2.objects.get(list()[0].object)).toEqual(box.file);
+  await stop(parking());
+  expect(list().map((p) => p.state)).toEqual(["parked"]);
+  await parking().unpark(list()[0].id);
+  expect([...home.keys()].sort()).toEqual([...PATHS].sort());
+});
+
+test("分け終えた後に記録を書けなかった回も、R2 の物と控えを残す", async () => {
+  const env = { AGENT_CLOUD_SECRET: SECRET, STORAGE: {} as never };
+  await stop(
+    new Parking(kv as never, env, container, async (event) => {
+      if (event === "repo-parked") throw new Error("note failed");
+    }),
+  );
+  expect(list().map((p) => p.state)).toEqual(["parked"]);
+  expect(r2.objects.size).toBe(1);
+});
+
 test("同じ停止のやり直しでは、外し終えていない控えを先に外し終える。包む途中の控えは捨てる", async () => {
   box.fail.drop = true;
   await stop(parking());
