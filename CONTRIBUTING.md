@@ -35,6 +35,8 @@ CI runs all of them on every pull request and on every push to `main`. To run th
 
 When you update T3 Code (`T3_VERSION` in `container/Dockerfile`), run `bun scripts/t3-client.ts update` to rewrite `container/t3-client.json`. It lists the T3 Code page files the Worker serves, and the build and the image stop when it does not match. Also run `scripts/project-link-check.sh`, `scripts/chat-check.sh`, `scripts/codex-hook-check.sh`, `scripts/routing-check.sh` and `scripts/transcript-read-check.sh`. Run `scripts/codex-hook-check.sh` when you update Codex too. When you change `client/chat.js`, run `scripts/chat-check.sh`. When you change `lib/routing.ts`, `lib/relay.ts`, `lib/t3-client.ts`, `client/environment.js`, `lib/unit-page.ts` or `client/unit.js`, run `scripts/routing-check.sh`. When you change `lib/relay.ts`, `lib/transcript-view.ts` or `client/transcript.js`, run `scripts/transcript-read-check.sh`. CI does not run these five. `scripts/project-link-check.sh` and `scripts/codex-hook-check.sh` need only Docker. `scripts/routing-check.sh` and `scripts/transcript-read-check.sh` need Docker and `agent-browser`. `scripts/chat-check.sh` needs a running action, `agent-browser` and two T3 Code chats. The top of each file says how to use it.
 
+When you update Void, run `scripts/port-closed-check.sh`. A new Void brings a new workerd to your computer. The script counts how often requests from the Worker to port 3780 of the container fail (#2, "3780番への通信が切れる" in `docs/10-containers.md`). Run it when you change `resendOnce` in `lib/proxy.ts` or its callers too.
+
 In the pull request, write why you made the change as well as what changed.
 
 ### The private value check

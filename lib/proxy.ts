@@ -62,3 +62,18 @@ export function downstreamResponse(res: Response): Response {
   if (!headers.has("x-frame-options")) headers.set("x-frame-options", "SAMEORIGIN");
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
 }
+
+// コンテナの口への要求が、相手が接続を閉じていなくても、workerd の中でこの文の失敗になることがある。workerd は送り直さない（#2、docs/10-containers.md の「3780番への通信が切れる」）
+const PORT_CLOSED = /connection closed unexpectedly/i;
+export const portClosed = (e: unknown): e is Error => e instanceof Error && PORT_CLOSED.test(e.message);
+
+/** 接続が切れた失敗のときだけ、1回だけ送り直す。2回届いても同じ結果になる要求にだけ使う。1回目の失敗は「<where> retry: 」の行で残す */
+export async function resendOnce<T>(where: "relay" | "t3", send: () => Promise<T>): Promise<T> {
+  try {
+    return await send();
+  } catch (e) {
+    if (!portClosed(e)) throw e;
+    console.warn(`${where} retry: ${e.message}`);
+    return send();
+  }
+}
