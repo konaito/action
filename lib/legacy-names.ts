@@ -1,7 +1,7 @@
 // 製品の名前が Yonabe だったときの名前のうち、保存した物が今も指しているので受け続けるもの（#113）。
 // 古い名前を置いてよい場所は、このファイルと、test/legacy-names.test.ts の一覧にある場所だけである
 
-const LEGACY_LINK = /^\/yonabe(\/links\/[^/]+)$/;
+const LEGACY_LINK = /^\/yonabe(\/links\/[^/]+)?$/;
 const LEGACY_SANDBOX_CLASS = "YonabeSandbox";
 
 /**
@@ -11,9 +11,9 @@ const LEGACY_SANDBOX_CLASS = "YonabeSandbox";
  */
 export const sandboxClassToKeep = (written: string | undefined, installed: boolean, fresh: string): string => written ?? (installed ? LEGACY_SANDBOX_CLASS : fresh);
 
-/** 名前を変える前に始めた会話の1行目には、古い道のリンクが残っている（client/chat.js の MARKER）。その行き先の、新しい道。ほかの要求は null */
+/** 名前を変える前の会話には、古い道のリンクが残っている。1行目の目印（client/chat.js の MARKER）と、Claude が書いた画面へのリンクである。その行き先の、新しい道。ほかの要求は null */
 export function movedLink(req: Request): string | null {
   const url = new URL(req.url);
   const link = req.method === "GET" ? LEGACY_LINK.exec(url.pathname) : null;
-  return link && `/action${link[1]}${url.search}`;
+  return link && `/action${link[1] ?? ""}${url.search}`;
 }

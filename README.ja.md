@@ -430,7 +430,7 @@ T3 Codeの版が変わった更新では、最初のビルドでT3 Codeのreleas
 | 古い名前 | 新しい名前 | すること |
 | --- | --- | --- |
 | 決まった命令を置くrepoの`.yonabe/tasks.json` | `.action/tasks.json` | 既定のブランチでファイルを移します。移すまで、そのrepoの決まった命令のrunは`400`の`task_invalid`で断られます |
-| 画面の`/yonabe` | `/action` | しおりを直し、開いたままの画面を読み込み直します。古い道のAPIは`404`を返します。前の会話の1行目に残る`/yonabe/links/…`のリンクだけは、今も新しい道へ移ります |
+| 画面の`/yonabe` | `/action` | 開いたままの画面を読み込み直します。古い道のAPIは`404`を返します。前の会話に残る`/yonabe`と`/yonabe/links/…`のリンクは、今も新しい道へ移ります |
 | OAuthの戻り先`/yonabe/oauth/callback` | `/action/oauth/callback` | client idを自分で貼ったMCPのサービスでは、サービスの側の許可リストに新しい戻り先を足します。足すまで、そのサービスはつなぎ直せません。つないである接続は、そのまま動きます |
 | `yonabe.config.json` | `action.config.json` | ファイルの名前を変えます。変えずに`bun run setup`を流すと、設定が無いものとして進みます |
 | `~/.config/yonabe/<名前>/` | `~/.config/action/<名前>/` | ディレクトリごと移します。中に`yonabe.config.json`があれば、`action.config.json`に変えます。鍵の控え（`master-key`）もここにあるので、消さないでください。移すまで、`bun run setup`は「Workerがもうある」と言って止まり、`bun run teardown`は何も消しません |

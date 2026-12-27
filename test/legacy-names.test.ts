@@ -18,11 +18,13 @@ const ORIGIN = "https://app.example.com";
 const read = (p: string) => readFileSync(join(root, p), "utf8");
 const req = (path: string, method = "GET") => new Request(`${ORIGIN}${path}`, { method });
 
-test("前の会話の1行目に残る、戻す画面へのリンクだけを新しい道へ移す。ほかの古い道は受けない", () => {
+test("前の会話に残る、画面と戻す画面へのリンクだけを新しい道へ移す。ほかの古い道は受けない", () => {
   expect(movedLink(req("/yonabe/links/l_abc"))).toBe("/action/links/l_abc");
   expect(movedLink(req("/yonabe/links/l_abc?lang=ja"))).toBe("/action/links/l_abc?lang=ja");
-  expect(movedLink(req("/yonabe/links/l_abc", "POST"))).toBeNull();
-  for (const p of ["/yonabe", "/yonabe/", "/yonabe/api/status", "/yonabe/api/links", "/yonabe/chat.js", "/yonabe/oauth/callback?state=s&code=c", "/yonabe/links/", "/yonabe/links/l_a/b", "/x/yonabe/links/l_a", "/action/links/l_abc", "/"])
+  expect(movedLink(req("/yonabe"))).toBe("/action");
+  expect(movedLink(req("/yonabe?lang=ja"))).toBe("/action?lang=ja");
+  for (const p of ["/yonabe", "/yonabe/links/l_abc"]) expect([p, movedLink(req(p, "POST"))]).toEqual([p, null]);
+  for (const p of ["/yonabex", "/yonabe/", "/yonabe/api/status", "/yonabe/api/links", "/yonabe/chat.js", "/yonabe/oauth/callback?state=s&code=c", "/yonabe/links/", "/yonabe/links/l_a/b", "/x/yonabe/links/l_a", "/action/links/l_abc", "/"])
     expect([p, movedLink(req(p))]).toEqual([p, null]);
 });
 
@@ -36,7 +38,7 @@ test("middleware は、前の会話のリンクを302で移し、外した古い
   await through(req("/yonabe"));
   await through(req("/yonabe/api/stop", "POST"));
   await through(req("/yonabe/oauth/callback?state=s&code=c"));
-  expect(seen).toEqual(["redirect 302 /action/links/l_abc", "next GET /yonabe", "next POST /yonabe/api/stop", "next GET /yonabe/oauth/callback"]);
+  expect(seen).toEqual(["redirect 302 /action/links/l_abc", "redirect 302 /action", "next POST /yonabe/api/stop", "next GET /yonabe/oauth/callback"]);
 });
 
 test("外した古い道は、API と POST なら no_route の404になる。画面を開くと、main が止まっていれば /action へ移り、動いていれば t3 の画面になる", async () => {
@@ -53,7 +55,7 @@ test("外した古い道は、API と POST なら no_route の404になる。画
     const res = await relay(r, deps(true));
     expect([r.url, res.status, ((await res.json()) as { code: string }).code]).toEqual([r.url, 404, "no_route"]);
   }
-  for (const path of ["/yonabe", "/yonabe/oauth/callback?state=s&code=c"]) {
+  for (const path of ["/yonabe/oauth/callback?state=s&code=c"]) {
     const down = await relay(page(path), deps(false));
     expect([path, down.status, down.headers.get("location")]).toEqual([path, 302, "/action"]);
     const up = await relay(page(path), deps(true));

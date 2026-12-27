@@ -430,7 +430,7 @@ The old names are no longer read. If you installed this as Yonabe, press **Save 
 | Old name | New name | What to do |
 | --- | --- | --- |
 | `.yonabe/tasks.json` in the repositories you run tasks in | `.action/tasks.json` | Move the file on the default branch. Until you do, task runs for that repository are refused with `400` `task_invalid` |
-| The page at `/yonabe` | `/action` | Update your bookmarks and reload any page you left open. The API under the old path answers `404`. Only the `/yonabe/links/...` links in the first line of earlier conversations still send you to the new path |
+| The page at `/yonabe` | `/action` | Reload any page you left open. The API under the old path answers `404`. Links to `/yonabe` and `/yonabe/links/...` in earlier conversations still send you to the new path |
 | The OAuth redirect URL `/yonabe/oauth/callback` | `/action/oauth/callback` | For an MCP service where you pasted a client ID yourself, add the new redirect URL to the allowed list on the service's side. Until then you cannot reconnect that service. Connections you already have keep working |
 | `yonabe.config.json` | `action.config.json` | Rename the file. If you do not, `bun run setup` carries on as if there were no config |
 | `~/.config/yonabe/<name>/` | `~/.config/action/<name>/` | Move the whole folder. If it holds a `yonabe.config.json`, rename that to `action.config.json`. Your copy of the key (`master-key`) is in this folder, so do not delete it. Until you move it, `bun run setup` stops because the Worker already exists, and `bun run teardown` deletes nothing |
