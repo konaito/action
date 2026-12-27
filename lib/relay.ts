@@ -6,7 +6,7 @@ import { isAppPage, withChatScript } from "./chat-script";
 import type { MAIN_CONTAINER } from "./container";
 import type { Environments } from "./fleet";
 import { errorBody, msg, render, type Lang } from "./messages";
-import { downstreamResponse, isWebSocket, upstreamRequest } from "./proxy";
+import { downstreamResponse, isWebSocket, resendOnce, upstreamRequest } from "./proxy";
 import { route, withEnvironment, withoutMark } from "./routing";
 import { CONTAINER_SANDBOX, INDEX, isNavigation, keptLocation, isServerPath, loadsAsCode, t3Asset, t3File, type Assets, type T3File } from "./t3-client";
 import type { Transcript } from "./transcript";
@@ -75,11 +75,15 @@ async function appPage(req: Request, assets: Assets, page: T3File, pin: string |
   return withChatScript(pin ? withEnvironment(req, res, pin) : res, lang);
 }
 
+/** 送り直すのは、2回届いても同じ結果になる読むだけの要求。本文のある要求は、t3 で同じ操作が2回走る */
+const resendable = (req: Request) => (req.method === "GET" || req.method === "HEAD") && !isWebSocket(req);
+
 type Target = { sandbox: Sandbox; bearer: string; pin: string | null; suspect: () => Promise<void> };
 async function forward(req: Request, page: T3File | null, t: Target, d: RelayDeps): Promise<Response> {
   if (page) return appPage(req, d.assets, page, t.pin, d.lang);
+  const send = () => t.sandbox.fetch(3780, upstreamRequest(withoutMark(req), t.bearer));
   try {
-    const res = await t.sandbox.fetch(3780, upstreamRequest(withoutMark(req), t.bearer));
+    const res = await (resendable(req) ? resendOnce("relay", send) : send());
     if (res.status === 101) return res;
     return contained(req, downstreamResponse(res));
   } catch (e) {

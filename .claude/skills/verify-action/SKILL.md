@@ -75,6 +75,8 @@ bun run check       # 未ログインが全部断られる
 | `scripts/cloud.sh history [語]` / `open-session <threadId>` | 履歴の一覧の JSON。一覧の行を押して t3 のそのスレッドに移る（`features/history.md`） |
 | `scripts/chat-check.sh <元の会話の道> <対象の会話の道> [画像の置き場]` | t3 の画面に足したスクリプトを確かめる（`features/joined-chat.md`） |
 | `scripts/cloud.sh switch '<文>' [待つ秒]` | No project の下書きから送り、対象の会話の画面が出るまでの秒数を出す（`features/joined-chat.md` の「移るまでの時間を測る」） |
+| `scripts/port-closed-check.sh [置き場]` | 手元だけ。Worker からコンテナの3780番への通信が「Container port connection closed unexpectedly.」で落ちる回数を、Worker の中継、サイドカーの口、t3 への直の3つの道で数える（#2、docs/10 の「3780番への通信が切れる」）。vite を自分で起こして止める。鍵は要らず、課金されない。`lib/proxy.ts` の `resendOnce` とその呼び出しを変えたときと、Void か workerd の版を上げるときに流す。t3 の画面を開いたブラウザは閉じておく |
+| `scripts/port-closed-logs.sh [日数]` | 本番だけ。読むだけで、コンテナは起こさない。Workers Logs から、同じ失敗の行と、送り直した行（`relay retry:`、`t3 retry:`）を数える。1件でもあれば 4 で終わる |
 | `scripts/cloud.sh status \| scripts/logs-check.sh [時間]` | 本番だけ。status の記録が Workers Logs にも出ているかを突き合わせる。行は遅れて届く（`features/logs.md`） |
 | `scripts/measure-prod.sh starts 5` など | 速さの計測。1試行1行の JSON |
 
