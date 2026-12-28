@@ -309,3 +309,108 @@ test("input の包みを読めなければ、値の無いまま走らせずに f
   expect(run(spawn).error?.message).toEqual(msg("task_spawn_failed", { reason: "spawn true ENOENT [redacted]" }));
   expect(JSON.stringify({ stores: everyStore(), logs })).not.toContain("MARK");
 });
+
+// ---- 結果を commit に書く（#135）
+
+const SHA = "c".repeat(40);
+const CHECK = JSON.stringify({ tasks: { check: { command: ["true"], timeoutMinutes: 5, status: true, isolated: true }, quiet: { command: ["true"], timeoutMinutes: 5 } } });
+const judge = (sha: string | null = SHA, task = "check", input: string | null = null) => api.createRun({ repo: "octo/app", task, input, sha, source: null }, "t_1", null);
+const written = () => github.statuses.map((s) => s.state);
+const statusOfRun = (id: string) => (api as unknown as { runCommitStatus(id: string, t: string): Promise<unknown> }).runCommitStatus(id, "t_1");
+
+test("sha を渡すと、run の repo のその commit に pending と結果を書く。名前は task から決め、命令の出力は入れない", async () => {
+  await setup({ MAX_CONTAINERS: "3" }, CHECK);
+  const id = (await judge()).run!.id;
+  const t = await launched(id);
+  expect(t.launch).toMatchObject({ env: { ACTION_TASK_SHA: SHA }, redact: [] });
+  expect(written()).toEqual(["pending"]);
+  endTask(t, { exitCode: 0, tail: "MARKOUT\n" });
+  await ended(id);
+  await pass(MIN);
+  expect(github.statuses).toEqual([
+    { repo: "octo/app", sha: SHA, state: "pending", context: "action/check", description: "The task is waiting or running" },
+    { repo: "octo/app", sha: SHA, state: "success", context: "action/check", description: "The task succeeded" },
+  ]);
+  expect(await statusOfRun(id)).toEqual({ state: "success", error: null });
+  expect(stored("statusDue")).toBeUndefined();
+});
+
+test("0以外の終了コードは failure、中止と台の停止は error を書く", async () => {
+  await setup({ MAX_CONTAINERS: "3" }, CHECK);
+  const bad = (await judge()).run!.id;
+  endTask(await launched(bad), { exitCode: 1 });
+  await ended(bad);
+  await pass(MIN);
+  const cancelled = (await judge()).run!.id;
+  await launched(cancelled);
+  await api.cancelRun(cancelled, "t_1");
+  await pass(MIN);
+  const stopped = (await judge()).run!.id;
+  await launched(stopped);
+  await api.stop();
+  await ended(stopped);
+  await pass(MIN);
+  expect(written()).toEqual(["pending", "failure", "pending", "error", "pending", "error"]);
+});
+
+test("status を宣言していない task では、sha を命令に渡すだけで何も書かない。sha の無い run でも書かない", async () => {
+  await setup({ MAX_CONTAINERS: "4" }, CHECK);
+  const id = (await judge(SHA, "quiet")).run!.id;
+  const t = await launched(id);
+  expect(t.launch.env).toEqual({ ACTION_TASK_SHA: SHA });
+  const none = (await judge(null)).run!.id;
+  expect((await launched(none)).launch.env).toEqual({});
+  for (const i of [id, none]) {
+    endTask(taskOf(i)!);
+    await ended(i);
+    expect(await statusOfRun(i)).toBeNull();
+  }
+  await pass(5 * MIN);
+  expect(github.statuses).toEqual([]);
+});
+
+test("書けなくても run の成否は変えず、理由を残す。つながらない失敗だけを後で書き直し、断られたものは繰り返さない", async () => {
+  await setup({ MAX_CONTAINERS: "3" }, CHECK);
+  github.statusFails.push(403, 502);
+  const id = (await judge()).run!.id;
+  const t = await launched(id);
+  expect(await statusOfRun(id)).toEqual({ state: null, error: msg("github_forbidden") });
+  expect(stored("statusDue")).toBeUndefined();
+  endTask(t);
+  await ended(id);
+  expect(run(id).state).toBe("done");
+  await until("the status is written", () => written().includes("success"));
+  expect(written()).toEqual(["success"]);
+  expect(await statusOfRun(id)).toEqual({ state: "success", error: null });
+
+  github.statusFails.push(...Array(50).fill(422));
+  const denied = (await judge()).run!.id;
+  endTask(await launched(denied));
+  await ended(denied);
+  await pass(10 * MIN);
+  expect(run(denied).state).toBe("done");
+  expect(github.statusFails).toHaveLength(48);
+  expect(await statusOfRun(denied)).toMatchObject({ state: null });
+});
+
+test("つながらないままなら、決めた回数で書くのをやめる", async () => {
+  await setup({ MAX_CONTAINERS: "3" }, CHECK);
+  github.statusFails.push(...Array(50).fill(0));
+  for (let i = 0; i < 6; i++) {
+    const id = (await judge()).run!.id;
+    endTask(await launched(id));
+    await ended(id);
+    await pass(5 * MIN);
+  }
+  const due = stored<{ tries: number }[]>("statusDue") ?? [];
+  expect(due.every((d) => d.tries < 5)).toBe(true);
+  expect(due.length).toBeLessThan(5);
+});
+
+test("同じ task と input でも sha が違えば別の仕事として受け、同じなら 409 にする", async () => {
+  await setup({ MAX_CONTAINERS: "4" }, CHECK);
+  const first = await judge(SHA, "check", "7");
+  expect((await judge("d".repeat(40), "check", "7")).status).toBe(202);
+  expect((await judge(null, "check", "7")).status).toBe(202);
+  expect(await judge(SHA, "check", "7")).toMatchObject({ status: 409, run: { id: first.run!.id } });
+});

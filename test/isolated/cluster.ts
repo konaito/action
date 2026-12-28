@@ -290,6 +290,8 @@ export const github = {
   head: "a".repeat(40), tasksFile: null as string | null, reads: [] as string[],
   /** そのほかの道に置いたファイル。道から中身を引く */
   files: {} as Record<string, string>,
+  /** 書かれた commit status と、次から返す失敗の番号。0 はつながらない */
+  statuses: [] as { repo: string; sha: string; state: string; context: string; description: string }[], statusFails: [] as number[],
 };
 const pull = (p: { number: number; branch: string }) => ({
   number: p.number, html_url: `https://github.com/octo/app/pull/${p.number}`, title: `PR ${p.number}`, body: "", state: "open", merged_at: null, head: { ref: p.branch, sha: "abc", repo: { full_name: "octo/app" } }, base: { ref: "main" },
@@ -301,6 +303,14 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   const commented = req.method === "POST" && at(/^\/repos\/octo\/app\/issues\/(\d+)\/comments$/);
   if (commented) {
     github.comments.push({ issue: Number(commented), body: ((await req.json()) as { body: string }).body });
+    return Response.json({ id: 1 }, { status: 201 });
+  }
+  const status = req.method === "POST" && /^\/repos\/([^/]+\/[^/]+)\/statuses\/([0-9a-f]{40})$/.exec(url.pathname);
+  if (status) {
+    const fail = github.statusFails.shift();
+    if (fail === 0) throw new Error("connection refused");
+    if (fail) return Response.json({}, { status: fail });
+    github.statuses.push({ repo: status[1], sha: status[2], ...((await req.json()) as { state: string; context: string; description: string }) });
     return Response.json({ id: 1 }, { status: 201 });
   }
   if (url.pathname === "/repos/octo/app" || url.pathname === "/repos/octo/other") return Response.json({ full_name: url.pathname.slice(7), private: true, default_branch: "main", archived: false });
@@ -352,7 +362,7 @@ export async function reset(vars: Record<string, string> = {}) {
   for (const m of [nodes, boxes, bucket]) m.clear();
   for (const s of [cut, github.closed]) s.clear();
   startsToCut = 0;
-  for (const a of [rpc, logs, github.pulls, github.comments, github.reads, pendingWork]) a.length = 0;
+  for (const a of [rpc, logs, github.pulls, github.comments, github.reads, github.statuses, github.statusFails, pendingWork]) a.length = 0;
   Object.assign(github, { head: "a".repeat(40), tasksFile: null, files: {} });
   setNow(Date.UTC(2026, 11, 16, 3));
   put("githubTokens", [{ owner: null, kind: "pat", user: { id: 1, login: "octo", name: null }, box: await seal("ghp_fake", SECRET, "github-token"), savedAt: 1 }]);

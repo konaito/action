@@ -1,15 +1,15 @@
 // 決まった命令の run（docs/04 の「決まった命令の run」、#92）の受け付け、.action/tasks.json の検査、API で返す形、出力の伏せ方
 import { expect, test } from "bun:test";
 import { codeOf, render } from "../lib/messages";
-import { parseRunRequest, parseTasksFile, publicRun, taskOutput, type Run, type TaskSpec } from "../lib/runs";
+import { parseRunRequest, parseTasksFile, publicRun, statusOf, taskOutput, type Run, type TaskSpec } from "../lib/runs";
 
 const now = Date.UTC(2026, 11, 19, 1);
 const report: TaskSpec = { command: ["uv", "run", "--frozen", "report.py"], cwd: ".", timeoutMinutes: 20, env: ["REPORT_TOKEN"], claude: true };
 const file = (tasks: unknown, extra: Record<string, unknown> = {}) => JSON.stringify({ tasks, ...extra });
 
 test("{repo, task} を受ける。source は今と同じく任意で、repo を省けばトークンの既定の repo を使う", () => {
-  expect(parseRunRequest({ repo: "octo/app", task: "report", source: "scheduler" }, null)).toEqual({ repo: "octo/app", task: "report", input: null, source: "scheduler", model: null });
-  expect(parseRunRequest({ task: "report" }, "octo/app")).toEqual({ repo: "octo/app", task: "report", input: null, source: null, model: null });
+  expect(parseRunRequest({ repo: "octo/app", task: "report", source: "scheduler" }, null)).toEqual({ repo: "octo/app", task: "report", input: null, sha: null, source: "scheduler", model: null });
+  expect(parseRunRequest({ task: "report" }, "octo/app")).toEqual({ repo: "octo/app", task: "report", input: null, sha: null, source: null, model: null });
   expect(codeOf((parseRunRequest({ task: "report" }, null) as { error: never }).error)).toBe("repo_required");
 });
 
@@ -25,6 +25,26 @@ test("input は印字できる ASCII の1〜256字だけを受ける。断る応
     expect("error" in r && codeOf(r.error)).toBe("unknown_field");
     expect(JSON.stringify(r)).not.toContain("MARK");
   }
+});
+
+test("sha は40桁の16進だけを受け、小文字にそろえる。task の無い run では断る", () => {
+  expect(parseRunRequest({ repo: "octo/app", task: "report", sha: "AB".repeat(20) }, null)).toMatchObject({ sha: "ab".repeat(20) });
+  for (const sha of ["", "abc1234", "g".repeat(40), "a".repeat(41), `${"a".repeat(40)}\n`, "../" + "a".repeat(37), 1, null]) {
+    const r = parseRunRequest({ repo: "octo/app", task: "report", sha }, null);
+    expect("error" in r && codeOf(r.error)).toBe("sha_invalid");
+  }
+  const r = parseRunRequest({ repo: "octo/app", issue: 1, sha: "a".repeat(40) }, null);
+  expect("error" in r && codeOf(r.error)).toBe("unknown_field");
+});
+
+test("status は真偽値だけを受ける。書く値は run の状態から決め、中止と台の停止は error にする", () => {
+  const plain = { command: ["make"], timeoutMinutes: 1 };
+  expect(parseTasksFile(file({ a: { ...plain, status: true }, b: { ...plain, status: false } }), 30)).toMatchObject({ tasks: { a: { status: true } } });
+  expect("error" in parseTasksFile(file({ a: { ...plain, status: "yes" } }), 30)).toBe(true);
+  const of = (p: Partial<Run>) => statusOf(taskRun({ error: undefined, ...p })).state;
+  expect([of({ state: "queued" }), of({ state: "starting" }), of({ state: "running" }), of({ state: "done" }), of({ state: "cancelled" })]).toEqual(["pending", "pending", "pending", "success", "error"]);
+  expect((["exit", "timeout", "needs-env", "internal", "stopped"] as const).map((kind) => of({ state: "failed", error: { kind, message: "x" } }))).toEqual(["failure", "failure", "failure", "failure", "error"]);
+  expect(statusOf(taskRun()).context).toBe("action/report");
 });
 
 test("isolated は真偽値だけを受け、env と一緒には使えない。書かない task の形は変わらない", () => {
@@ -108,7 +128,7 @@ const taskRun = (p: Partial<Run> = {}): Run => ({
 
 test("API が返す task の run は、取り決めの鍵だけを出す。命令の中身、トークンの id、冪等の鍵は出さない", () => {
   const shown = publicRun(taskRun(), "https://action.example.com", "ja");
-  expect(Object.keys(shown).sort()).toEqual(["commit", "createdAt", "endedAt", "error", "exitCode", "id", "isolated", "kind", "repo", "source", "startedAt", "state", "task", "updatedAt", "waitUntil"].sort());
+  expect(Object.keys(shown).sort()).toEqual(["commit", "createdAt", "endedAt", "error", "exitCode", "id", "isolated", "kind", "repo", "sha", "source", "startedAt", "state", "task", "updatedAt", "waitUntil"].sort());
   expect(shown).toMatchObject({ kind: "task", task: "report", exitCode: 1, waitUntil: null, error: { kind: "exit", message: "終了コード 1 で終わりました", code: "task_exit" } });
   expect(publicRun(taskRun({ state: "done", exitCode: 0, error: undefined }), null, "en")).toMatchObject({ state: "done", exitCode: 0, error: null });
   expect(publicRun(taskRun({ state: "queued", startedAt: undefined, endedAt: undefined, exitCode: undefined, error: undefined }), null, "en")).toMatchObject({ startedAt: null, endedAt: null, exitCode: null, error: null });

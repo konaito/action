@@ -183,7 +183,7 @@ curl -X POST https://<host>/api/runs \
   -d '{"repo":"owner/name","task":"report","source":"scheduler"}'
 ```
 
-Access の2つのヘッダは、上の「呼び方」と同じく付ける。`task` は `issue`、`url`、`pr`、`text`、`new`、`model` と一緒に使えず、`unknown_field` で断る。命令は要求の本文では受けない。呼び手が渡せるのは、下の `input` だけである。
+Access の2つのヘッダは、上の「呼び方」と同じく付ける。`task` は `issue`、`url`、`pr`、`text`、`new`、`model` と一緒に使えず、`unknown_field` で断る。命令は要求の本文では受けない。呼び手が渡せるのは、下の `input` と `sha` だけである。
 
 ### `.action/tasks.json`
 
@@ -200,7 +200,8 @@ Access の2つのヘッダは、上の「呼び方」と同じく付ける。`ta
     "pr-check": {
       "command": ["sh", "check.sh"],
       "timeoutMinutes": 10,
-      "isolated": true
+      "isolated": true,
+      "status": true
     }
   }
 }
@@ -215,6 +216,7 @@ Access の2つのヘッダは、上の「呼び方」と同じく付ける。`ta
 | `env` | 文字列の配列 | 省くと空。repo の環境変数のうち、この名前のものだけを渡す。名前は `^[A-Z_][A-Z0-9_]*$` で、repo の環境変数で断る名前（`PATH`、`GITHUB_TOKEN` など）は不可 |
 | `claude` | 真偽 | 省くと `false`。`true` の task だけに Claude の目印と `NODE_EXTRA_CA_CERTS` を渡す |
 | `isolated` | 真偽 | 省くと `false`。`true` の task は、GitHub に書けず、秘密を置かない専用のコンテナで走らせる（下の「隔離した task」）。`env` に名前を書いた task では使えない |
+| `status` | 真偽 | 省くと `false`。`true` の task だけが、呼び手の `sha` の commit に結果を書く（下の「結果を commit に書く」） |
 
 - 知らないキーが1つでもあれば、そのファイルの全部の task を不可にする
 - `HOME` と `PATH` は常に渡す
@@ -264,7 +266,31 @@ Access の2つのヘッダは、上の「呼び方」と同じく付ける。`ta
 - 外への通信は塞がない。clone した repo の中身は、命令が外へ送れる。`claude` が `true` なら、命令は Claude の利用枠も使える
 - `env` と一緒に書くと、ファイルごと 400 `task_invalid` で断る。隔離した台に秘密を置く書き方を、黙って無視しないためである
 
-`isolated` を知らない前の版の action は、このキーのある `tasks.json` をファイルごと断る。先に action を新しくしてから書く。
+`isolated` と `status` を知らない前の版の action は、このキーのある `tasks.json` をファイルごと断る。先に action を新しくしてから書く。
+
+### 結果を commit に書く
+
+`POST /api/runs` に `sha`（commit の40桁の id）を足し、task が `"status": true` を宣言していると、Worker が run の repo のその commit に commit status を書く。隔離した task の結果を PR に出すために使う。
+
+```json
+{ "repo": "owner/name", "task": "pr-check", "input": "123", "sha": "<40桁>" }
+```
+
+| run の状態 | commit status |
+| --- | --- |
+| 受けてから終わるまで | `pending` |
+| `done` | `success` |
+| `failed` | `failure` |
+| 中止、台の停止（`error.kind` が `stopped`） | `error` |
+
+- 名前（`context`）は `action/<taskの名前>` に決まっている。説明の文も決まった文で、命令の出力は入れない。命令からは、宛先も名前も文も変えられない。結果を決めるのは、命令の終了コードだけである
+- `sha` は命令に `ACTION_TASK_SHA` で渡す。走らせる命令は、今までどおり既定のブランチの先頭の commit で決まる。`sha` の中身を試すには、命令が自分で `git fetch` する
+- `status` を宣言していない task では、`sha` を命令に渡すだけで、何も書かない
+- 形が違えば 400 `sha_invalid` で断る。その commit が repo にあるかは、受けるときに調べない。無ければ書けず、理由を残す
+- 書けなくても run の成否は変えない。`GET /api/runs/:id` の `commitStatus` に、最後に書けた値（`state`）と、書けなかった理由（`error`）が入る。つながらない失敗、429、5xx は、次に run が並ぶか終わるか、台が止まったときに書き直す。1つの値につき5回までである
+- 同じ commit に同じ task の run を2つ走らせると、後に書いたほうが残る
+- GitHub のトークンには、commit status を書く権限が要る。classic は `repo`、fine-grained は Commit statuses の読み書きである。fine-grained では確かめていない
+- 隔離していない task の命令は、自分でも台の repo の commit status を書ける（docs/03 の「台のrepoに絞る」）。結果をマージの条件に使うときは、`isolated` と一緒に宣言する
 
 ### 受けるときと返す値
 
@@ -276,8 +302,8 @@ Access の2つのヘッダは、上の「呼び方」と同じく付ける。`ta
 | 200 | 同じ Idempotency-Key の2回目 |
 | 400 `task_invalid` | `.action/tasks.json` が無い、JSON でない、上の決まりに合わない。`error` に理由を1つ入れる |
 | 400 `task_not_found` | その名前の task が無い。名前の形が違うときも同じ |
-| 409 `run_exists` | 同じ repo（大文字と小文字を区別しない）の同じ task で、`input` も同じ（両方とも無いときを含む）run が、`queued`、`starting`、`running` のどれか。動いている run を一緒に返す。`input` が違えば別の仕事として受ける |
-| 400 `input_invalid` | `input` の形が決まりに合わない |
+| 409 `run_exists` | 同じ repo（大文字と小文字を区別しない）の同じ task で、`input` と `sha` も同じ（どちらも無いときを含む）run が、`queued`、`starting`、`running` のどれか。動いている run を一緒に返す。どちらかが違えば別の仕事として受ける |
+| 400 `input_invalid`、`sha_invalid` | `input` か `sha` の形が決まりに合わない |
 | 409 `repo_archived` | アーカイブされた repo |
 | 422 | その owner の GitHub のトークンが無い、GitHub で repo かファイルを読めない |
 | 429 | 月の上限、順番待ちが20件、台の枠を取れない。Claude の利用上限の間は `claude` が `true` の task だけを断り、`Retry-After` を付ける |
@@ -294,6 +320,7 @@ run の形は次のとおり。命令の中身は返さない。
     "task": "report",
     "isolated": false,
     "commit": "<40桁>",
+    "sha": null,
     "source": "scheduler",
     "state": "failed",
     "exitCode": 1,
@@ -303,7 +330,8 @@ run の形は次のとおり。命令の中身は返さない。
     "endedAt": 1766192515000,
     "waitUntil": null,
     "error": { "kind": "exit", "message": "終了コード 1 で終わりました", "code": "task_exit" },
-    "output": { "tail": "…", "bytes": 5321, "truncated": false }
+    "output": { "tail": "…", "bytes": 5321, "truncated": false },
+    "commitStatus": null
   }
 }
 ```
@@ -337,7 +365,7 @@ run の形は次のとおり。命令の中身は返さない。
 
 ### 渡す値と伏せ方
 
-- 命令に渡す環境変数は、`HOME`、イメージの `PATH`、`env` に書いた名前の repo の環境変数と、`input` があるときの `ACTION_TASK_INPUT` だけである。Worker が要る名前だけを開けて、exec の環境変数で渡す。repo の環境変数のファイルと SessionStart の hook は使わない
+- 命令に渡す環境変数は、`HOME`、イメージの `PATH`、`env` に書いた名前の repo の環境変数と、`input` があるときの `ACTION_TASK_INPUT`、`sha` があるときの `ACTION_TASK_SHA` だけである。Worker が要る名前だけを開けて、exec の環境変数で渡す。repo の環境変数のファイルと SessionStart の hook は使わない
 - `claude` が `true` の task には、t3 と同じ Claude の目印（`lib/egress.ts` の `claudeLaunchEnv`）と、中継の CA を読ませる `NODE_EXTRA_CA_CERTS` を足す。Claude の値は渡さない。Claude Code の要求は Worker が受けて値を付ける（docs/03 の「コンテナの外に置く」）
 - 命令は repo のコードを動かすので、capability を全部外して流す（docs/03 の「Workerのコマンドからcapabilityを外す」）。同じコンテナの会話は、命令の環境変数を読める。渡すのは repo の環境変数で、会話はもとからそのファイルを読めるので、読める範囲は広がらない
 - 値は run の記録に入れない。出力は、`env` で渡した repo の環境変数の値と `lib/redact.ts` の形を `[redacted]` に替えてから、run と別の鍵（`runOut:<id>`）に置く。伏せるのは、台本が書くときと Worker が読むときの2回である

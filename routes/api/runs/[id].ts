@@ -2,7 +2,7 @@
 import { defineHandler } from "void";
 import { workspace } from "../../../durable-objects/workspace";
 import { caller } from "../../../lib/runs-auth";
-import { publicRun } from "../../../lib/runs";
+import { publicRun, publicStatus } from "../../../lib/runs";
 import { errorBody, msg, pickLang } from "../../../lib/messages";
 
 export const GET = defineHandler(async (c) => {
@@ -15,5 +15,7 @@ export const GET = defineHandler(async (c) => {
   const r = await workspace().run(id, who.id);
   if (r.status !== 200) return c.json(errorBody(r.error, lang), r.status);
   const run = publicRun(r.run, new URL(c.req.url).origin, lang);
-  return c.json({ run: r.run.kind === "task" ? { ...run, output: await workspace().runOutput(id, who.id) } : run });
+  if (r.run.kind !== "task") return c.json({ run });
+  const [output, status] = await Promise.all([workspace().runOutput(id, who.id), workspace().runCommitStatus(id, who.id)]);
+  return c.json({ run: { ...run, output, commitStatus: status && publicStatus(status, lang) } });
 });

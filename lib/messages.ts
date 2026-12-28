@@ -26,6 +26,7 @@ const ERRORS = {
   issue_invalid: ["issue must be an integer of 1 or more", "issue は1以上の整数で書いてください"],
   pr_invalid: ["pr must be an integer of 1 or more", "pr は1以上の整数で書いてください"],
   input_invalid: ["input must be 1 to 256 printable ASCII characters", "input は1〜256字の、印字できる ASCII の文字にしてください"],
+  sha_invalid: ["sha must be a full 40-digit commit id", "sha は commit の40桁の id にしてください"],
   source_invalid: ["source must be up to 64 letters, digits or ._:/- characters", "source は64文字までの英数字と ._:/- にしてください"],
   limit_out_of_range: ["{name} must be a number from {min} to {max}", "{name} は {min} から {max} までの数にしてください"],
   limit_out_of_range_integer: ["{name} must be a whole number from {min} to {max}", "{name} は {min} から {max} までの整数にしてください"],

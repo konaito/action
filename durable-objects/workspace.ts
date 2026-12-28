@@ -9,6 +9,7 @@ import { containerOf, MAIN_CONTAINER, McpAuthError, type TaskLaunch, type TaskSe
 import { open, seal } from "../lib/crypto";
 import {
   commentIssue,
+  writeCommitStatus,
   commitIdentity,
   fetchBranchHead,
   fetchFeedback,
@@ -128,6 +129,8 @@ import {
   branchOf,
   buildPrompt,
   containerIdOf,
+  statusOf,
+  type CommitStatus,
   failureComment,
   hashToken,
   holdUntil,
@@ -225,6 +228,10 @@ const TASK_GRACE_MS = 2 * 60_000;
 /** 決まった命令の run の input を包んだもの。run が終わると消す */
 const inputKey = (id: string) => `runIn:${id}`;
 const TASK_INPUT = "ACTION_TASK_INPUT";
+/** 決まった命令の run が commit に書いた結果（CommitStatus）と、まだ書いていない run の id */
+const commitStatusKey = (id: string) => `runStatus:${id}`;
+const STATUS_TRIES = 5;
+type StatusDue = { run: string; tries: number };
 const outputKey = (id: string) => `runOut:${id}`;
 /** ACTION_TASK は1つの環境変数で渡す。Linux は1つの環境変数を128KiB未満に限る（手元の Docker で 131072 バイトの exec が argument list too long で落ちた） */
 const TASK_LAUNCH_BYTES = 120 * 1024;
@@ -381,6 +388,7 @@ class WorkspaceObject extends DurableObject<Env> {
     await this.ledgerOnly();
     await this.fleet.closed(id, session, ranMs, reason);
     this.ctx.waitUntil(this.startEntryAfter(id).then(() => this.dispatchRuns()));
+    if (await this.kv.get<StatusDue[]>("statusDue")) this.ctx.waitUntil(this.writeStatuses());
   }
   async unitNote(id: string, event: string, data: Record<string, unknown> = {}) {
     await this.ledgerOnly();
@@ -1768,6 +1776,7 @@ class WorkspaceObject extends DurableObject<Env> {
     }
     // デプロイの直後は、input を知らない前の版の Worker からも呼ばれる
     const given = req.input ?? null;
+    const sha = req.sha ?? null;
     const input = given === null ? null : await seal(given, this.env.AGENT_CLOUD_SECRET, "task-input");
     // 包みを開ける間は、ほかの要求が割り込める。まだ開けていない run が増えていたら開けてから見直し、最後の回は保存だけで外へ出ない
     const inputs = new Map<string, string | null>();
@@ -1777,7 +1786,7 @@ class WorkspaceObject extends DurableObject<Env> {
       if (twice) return twice;
       const same = (await this.activeRuns()).filter((r) => r.kind === "task" && r.repo.toLowerCase() === repo.name.toLowerCase() && r.task === req.task);
       const unread = same.filter((r) => !inputs.has(r.id));
-      dup = same.find((r) => inputs.get(r.id) === given);
+      dup = same.find((r) => inputs.get(r.id) === given && (r.sha ?? null) === sha);
       if (dup || !unread.length) break;
       for (const r of unread) inputs.set(r.id, await this.taskInput(r));
     }
@@ -1788,7 +1797,7 @@ class WorkspaceObject extends DurableObject<Env> {
       {
         id, repo: repo.name, issue: 0, title: req.task, source: req.source, model: null, state: "queued", createdAt: now, updatedAt: now, branch: "", base: repo.defaultBranch,
         turns: 0, answered: 0, nudged: 0, retries: 0, tokenId, kind: "task", task: req.task, commit, spec, container: spec.isolated ? isolatedUnitId(id) : containerIdOf(id),
-        ...(input ? { hasInput: true as const } : {}),
+        ...(input ? { hasInput: true as const } : {}), ...(sha ? { sha } : {}),
       },
       idemKey,
       input,
@@ -1839,6 +1848,7 @@ class WorkspaceObject extends DurableObject<Env> {
     if (run.container === containerIdOf(run.id)) await this.bindUnitRepo(run.container, run.repo);
     if (input) await this.kv.put(inputKey(run.id), input);
     await this.putRun(run);
+    await this.statusDue(run);
     if (idemKey) await this.kv.put(idemKey, run.id);
     await this.kv.put("runActive", [...((await this.kv.get<string[]>("runActive")) ?? []), run.id]);
     const ids = [run.id, ...((await this.kv.get<string[]>("runIds")) ?? [])];
@@ -1976,6 +1986,7 @@ class WorkspaceObject extends DurableObject<Env> {
     if (r?.idempotencyKey) await this.kv.delete(r.idempotencyKey);
     if (r?.kind === "task") await this.dropTaskKeys(r);
     if (r?.kind === "task") await this.kv.delete(outputKey(id));
+    if (r?.sha) await this.kv.delete(commitStatusKey(id));
     await this.kv.delete(`run:${id}`);
   }
 
@@ -1983,6 +1994,58 @@ class WorkspaceObject extends DurableObject<Env> {
   private async dropTaskKeys(r: Run) {
     if (r.hasInput) await this.kv.delete(inputKey(r.id));
     if (r.container && isIsolatedUnit(r.container)) await this.kv.delete(isolatedKey(r.container));
+  }
+
+  /**
+   * commit に書く run を控え、すぐ1回書く。何を書くかは、書くときの run の状態で決める。
+   * 書けなければ控えを残し、次に run が並ぶか終わるか、台が止まったときに書き直す。alarm とタイマーは足さない
+   */
+  private async statusDue(r: Run) {
+    if (!r.sha || !r.spec?.status) return;
+    const due = (await this.kv.get<StatusDue[]>("statusDue")) ?? [];
+    await this.kv.put("statusDue", [...due.filter((d) => d.run !== r.id), { run: r.id, tries: 0 }]);
+    this.ctx.waitUntil(this.writeStatuses());
+  }
+  private statusTurn: Promise<unknown> = Promise.resolve();
+  private writeStatuses(): Promise<void> {
+    const run = this.statusTurn.then(async () => {
+      for (const d of (await this.kv.get<StatusDue[]>("statusDue")) ?? []) await this.writeStatus(d);
+    });
+    this.statusTurn = run.catch(() => {});
+    return run.catch((e) => console.error(`commit status: ${message(e)}`));
+  }
+  private async writeStatus(d: StatusDue) {
+    const r = await this.getRun(d.run);
+    const settle = async (tries: number | null) => {
+      const due = (await this.kv.get<StatusDue[]>("statusDue")) ?? [];
+      const next = due.flatMap((x) => (x.run !== d.run ? [x] : tries === null ? [] : [{ run: x.run, tries }]));
+      if (next.length) await this.kv.put("statusDue", next);
+      else await this.kv.delete("statusDue");
+    };
+    if (!r?.sha) return settle(null);
+    const s = statusOf(r);
+    const before = await this.kv.get<CommitStatus>(commitStatusKey(r.id));
+    try {
+      const t = tokenFor(await this.tokens(), r.repo);
+      if (!t) throw new GitHubError(msg("github_token_missing", { owner: r.repo.split("/")[0] }), 401);
+      await writeCommitStatus(await this.unseal(t), r.repo, r.sha, s);
+      await this.kv.put(commitStatusKey(r.id), { state: s.state, error: null } satisfies CommitStatus);
+    } catch (e) {
+      await this.kv.put(commitStatusKey(r.id), { state: before?.state ?? null, error: textOf(e) } satisfies CommitStatus);
+      await this.note("commit-status-failed", { run: r.id, state: s.state, error: message(e) });
+      const passing = e instanceof GitHubError && (e.status === 0 || e.status === 429 || e.status >= 500);
+      const now = await this.getRun(r.id);
+      if (now && statusOf(now).state !== s.state) return;
+      return settle(passing && d.tries + 1 < STATUS_TRIES ? d.tries + 1 : null);
+    }
+    // 書いている間に run が終わっていれば、控えを残して次の回に書く
+    const now = await this.getRun(r.id);
+    if (!now || statusOf(now).state === s.state) await settle(null);
+  }
+  /** run が commit に書いた結果。sha の無い run と、status を宣言していない task は null */
+  async runCommitStatus(id: string, tokenId: string): Promise<CommitStatus | null> {
+    const r = await this.run(id, tokenId);
+    return r.status === 200 && r.run.sha && r.run.spec?.status ? ((await this.kv.get<CommitStatus>(commitStatusKey(id))) ?? { state: null, error: null }) : null;
   }
 
   /** 続きが届いたスレッドの、前の run に残した質問を消す。終わった run は putRun が書かないので直接置く */
@@ -2081,6 +2144,7 @@ class WorkspaceObject extends DurableObject<Env> {
     await this.kv.put("runActive", ((await this.kv.get<string[]>("runActive")) ?? []).filter((x) => x !== r.id));
     if (r.container && isIsolatedUnit(r.container) && r.container in (await this.fleet.units())) this.ctx.waitUntil(this.fleet.stop(r.container, "run-ended"));
     if (!wrote) return;
+    await this.statusDue(r);
     await this.linkSession(r).catch((e) => console.error(`history: ${message(e)}`));
     // 歯止めのファイルは消さない。終わった後に人や API がそのスレッドで続きを頼んでも、run のスレッドとして扱うため
     await this.note(`run-${state}`, { run: r.id, ...(error ? { kind: error.kind } : {}), ...(r.prNumber ? { pr: r.prNumber } : {}) });
@@ -2380,6 +2444,7 @@ class WorkspaceObject extends DurableObject<Env> {
       return null;
     }
     const redact = Object.keys(env);
+    if (r.sha) env.ACTION_TASK_SHA = r.sha;
     if (spec.claude) {
       const key = await this.kv.get<StoredKey>("apiKey");
       Object.assign(env, claudeLaunchEnv(key ? { kind: key.kind ?? "api-key" } : null), { NODE_EXTRA_CA_CERTS: EGRESS_CA });

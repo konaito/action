@@ -87,6 +87,8 @@ export type Run = {
   spec?: TaskSpec;
   /** 呼び手が input を渡したか。値は記録に入れず、包んで別の鍵に置く（durable-objects/workspace.ts の inputKey） */
   hasInput?: true;
+  /** 呼び手が渡した、結果を書く commit。task が status を宣言していなければ、命令に渡すだけで書かない */
+  sha?: string;
   exitCode?: number | null;
 };
 
@@ -108,7 +110,7 @@ export type RunRequest =
   | { repo: string; issue: number; pr?: undefined; task?: undefined; source: string | null; model: string | null }
   | { repo: string; issue?: undefined; pr: number; task?: undefined; text: string | null; new: boolean; source: string | null; model: string | null }
   | TaskRequest;
-export type TaskRequest = { repo: string; issue?: undefined; pr?: undefined; task: string; input: string | null; source: string | null; model: null };
+export type TaskRequest = { repo: string; issue?: undefined; pr?: undefined; task: string; input: string | null; sha: string | null; source: string | null; model: null };
 
 const intOf = (v: unknown) => (typeof v === "number" ? v : typeof v === "string" && /^\d+$/.test(v) ? Number(v) : null);
 const okNumber = (n: number | null): n is number => n !== null && Number.isInteger(n) && n >= 1 && n <= 1e9;
@@ -166,24 +168,26 @@ const TASK_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const TASK_ENV = /^[A-Z_][A-Z0-9_]*$/;
 /** 命令には ACTION_TASK_INPUT で渡す。改行と制御文字は受けない */
 const INPUT = /^[\x20-\x7e]{1,256}$/;
-const TASK_KEYS = ["command", "cwd", "timeoutMinutes", "env", "claude", "isolated"];
+const SHA = /^[0-9a-f]{40}$/i;
+const TASK_KEYS = ["command", "cwd", "timeoutMinutes", "env", "claude", "isolated", "status"];
 const TASKS_FILE_BYTES = 64 * 1024;
 const MAX_TASKS = 50;
 const MAX_ARGS = 32;
 const MAX_ARG_CHARS = 4_096;
 const MAX_TASK_ENV = 50;
 /** 命令に常に渡す HOME と PATH のほかに渡す、tasks.json の1件 */
-export type TaskSpec = { command: string[]; cwd: string; timeoutMinutes: number; env: string[]; claude: boolean; isolated?: true };
+export type TaskSpec = { command: string[]; cwd: string; timeoutMinutes: number; env: string[]; claude: boolean; isolated?: true; status?: true };
 
 /** task は issue、url、pr、text、new、model と一緒に使えない。名前の形が違えば、その名前の task は無いので task_not_found にする */
 function parseTaskRequest(b: Record<string, unknown>, defaultRepo: string | null): TaskRequest | { error: Msg } {
-  for (const k of Object.keys(b)) if (!["repo", "task", "input", "source"].includes(k)) return { error: msg("unknown_field", { name: k }) };
+  for (const k of Object.keys(b)) if (!["repo", "task", "input", "sha", "source"].includes(k)) return { error: msg("unknown_field", { name: k }) };
   const repo = b.repo === undefined ? defaultRepo : parseRepo(b.repo);
   if (!repo) return { error: msg(b.repo === undefined ? "repo_required" : "repo_invalid") };
   if (typeof b.task !== "string" || !TASK_NAME.test(b.task)) return { error: msg("task_not_found", { repo, file: TASKS_FILE, task: String(b.task).slice(0, 40) }) };
   if (b.source !== undefined && (typeof b.source !== "string" || !SOURCE.test(b.source))) return { error: msg("source_invalid") };
   if (b.input !== undefined && (typeof b.input !== "string" || !INPUT.test(b.input))) return { error: msg("input_invalid") };
-  return { repo, task: b.task, input: (b.input as string | undefined) ?? null, source: (b.source as string | undefined) ?? null, model: null };
+  if (b.sha !== undefined && (typeof b.sha !== "string" || !SHA.test(b.sha))) return { error: msg("sha_invalid") };
+  return { repo, task: b.task, input: (b.input as string | undefined) ?? null, sha: (b.sha as string | undefined)?.toLowerCase() ?? null, source: (b.source as string | undefined) ?? null, model: null };
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -210,7 +214,8 @@ function parseTask(name: string, t: unknown, maxMinutes: number): TaskSpec | str
   if (t.claude !== undefined && typeof t.claude !== "boolean") return `claude of ${name} must be true or false`;
   if (t.isolated !== undefined && typeof t.isolated !== "boolean") return `isolated of ${name} must be true or false`;
   if (t.isolated && env.length) return `env of ${name} cannot be used with isolated, because an isolated container gets no repository environment variables`;
-  return { command: c as string[], cwd, timeoutMinutes: minutes, env: [...new Set(env as string[])], claude: t.claude === true, ...(t.isolated ? { isolated: true as const } : {}) };
+  if (t.status !== undefined && typeof t.status !== "boolean") return `status of ${name} must be true or false`;
+  return { command: c as string[], cwd, timeoutMinutes: minutes, env: [...new Set(env as string[])], claude: t.claude === true, ...(t.isolated ? { isolated: true as const } : {}), ...(t.status ? { status: true as const } : {}) };
 }
 
 /** .action/tasks.json を読む。決まりに合わなければ、ファイルの全部の task を不可にし、理由を1つ返す。maxMinutes は1件の時間の上限 */
@@ -240,6 +245,19 @@ export function parseTasksFile(text: string, maxMinutes: number): { tasks: Recor
 
 /** 命令に Claude の目印を渡し、Claude の利用上限の間は止める run か。task でない run は全部そう */
 export const usesClaude = (r: Pick<Run, "kind" | "spec">) => r.kind !== "task" || r.spec?.claude === true;
+
+// ---- commit status（docs/04 の「結果を commit に書く」）
+
+export type CommitState = "pending" | "success" | "failure" | "error";
+/** 最後に書けた値と、書けなかった理由。run の成否は変えない */
+export type CommitStatus = { state: CommitState | null; error: Text | null };
+/** 書くのは Worker だけで、宛先は run の repo、名前は task の名前から決める。命令の出力は入れない */
+export const statusOf = (r: Pick<Run, "task" | "state" | "error">): { state: CommitState; context: string; description: string } => {
+  const state = r.state === "done" ? "success" : r.state === "cancelled" || (r.state === "failed" && r.error?.kind === "stopped") ? "error" : r.state === "failed" ? "failure" : "pending";
+  const said = { pending: "The task is waiting or running", success: "The task succeeded", failure: "The task failed", error: "The task was stopped before it finished" };
+  return { state, context: `action/${r.task}`, description: said[state] };
+};
+export const publicStatus = (s: CommitStatus, lang: Lang) => ({ state: s.state, error: s.error === null ? null : render(s.error, lang) });
 
 const OUTPUT_BYTES = 16 * 1024;
 export type TaskOutput = { tail: string; bytes: number; truncated: boolean };
@@ -619,7 +637,7 @@ export function publicRun(r: Run, origin: string | null, lang: Lang) {
 function publicTaskRun(r: Run, lang: Lang) {
   const error = r.error ? { kind: r.error.kind, message: render(r.error.message, lang), code: typeof r.error.message === "string" ? null : r.error.message.code } : null;
   return {
-    id: r.id, kind: "task" as const, repo: r.repo, task: r.task ?? null, isolated: r.spec?.isolated === true, commit: r.commit ?? null, source: r.source, state: r.state, exitCode: r.exitCode ?? null,
+    id: r.id, kind: "task" as const, repo: r.repo, task: r.task ?? null, isolated: r.spec?.isolated === true, commit: r.commit ?? null, sha: r.sha ?? null, source: r.source, state: r.state, exitCode: r.exitCode ?? null,
     createdAt: r.createdAt, updatedAt: r.updatedAt, startedAt: r.startedAt ?? null, endedAt: r.endedAt ?? null, waitUntil: r.waitUntil ?? null, error,
   };
 }
