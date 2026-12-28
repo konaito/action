@@ -1,7 +1,8 @@
 // 決まった命令の run（docs/04 の「決まった命令の run」、#92）の受け付け、.action/tasks.json の検査、API で返す形、出力の伏せ方
 import { expect, test } from "bun:test";
-import { codeOf, render } from "../lib/messages";
-import { parseRunRequest, parseTasksFile, publicRun, statusOf, taskOutput, type Run, type TaskSpec } from "../lib/runs";
+import { codeOf, render, type Code } from "../lib/messages";
+import { runPage } from "../lib/run-page";
+import { parseRunRequest, parseTasksFile, publicRun, runUrl, statusOf, taskOutput, type Run, type TaskSpec } from "../lib/runs";
 
 const now = Date.UTC(2026, 11, 19, 1);
 const report: TaskSpec = { command: ["uv", "run", "--frozen", "report.py"], cwd: ".", timeoutMinutes: 20, env: ["REPORT_TOKEN"], claude: true };
@@ -45,6 +46,40 @@ test("status は真偽値だけを受ける。書く値は run の状態から�
   expect([of({ state: "queued" }), of({ state: "starting" }), of({ state: "running" }), of({ state: "done" }), of({ state: "cancelled" })]).toEqual(["pending", "pending", "pending", "success", "error"]);
   expect((["exit", "timeout", "needs-env", "internal", "stopped"] as const).map((kind) => of({ state: "failed", error: { kind, message: "x" } }))).toEqual(["failure", "failure", "failure", "failure", "error"]);
   expect(statusOf(taskRun()).context).toBe("action/report");
+});
+
+test("失敗の status の文は、終了コードと、時間切れか命令の失敗かを書く。run の error の文は入れない（#139）", () => {
+  const said = (p: Partial<Run>) => statusOf(taskRun(p)).description;
+  const failed = (kind: NonNullable<Run["error"]>["kind"], code: Code, exitCode?: number | null) => said({ exitCode, error: { kind, message: { code, args: { reason: "MARK", names: "MARK", code: "MARK", minutes: "MARK" } } } });
+  expect(failed("exit", "task_exit", 3)).toBe("The task failed with exit code 3");
+  expect(failed("exit", "task_exit", null)).toBe("The task failed");
+  expect(failed("timeout", "task_timeout", 143)).toBe(`The task was stopped at its time limit of ${report.timeoutMinutes} minutes (exit code 143)`);
+  expect(failed("timeout", "task_timeout", null)).toBe(`The task was stopped at its time limit of ${report.timeoutMinutes} minutes`);
+  expect(failed("timeout", "run_timeout")).toBe("The run reached its time limit before the task ended");
+  expect(failed("timeout", "run_queue_timeout")).toBe("The task did not start before the queue time limit");
+  expect(failed("internal", "task_spawn_failed", null)).toBe("The task could not be started (internal)");
+  expect(failed("needs-env", "task_needs_env")).toBe("The task could not be started (needs-env)");
+  expect(failed("stopped", "task_lost", null)).toBe("The task was stopped before it finished");
+});
+
+test("run の画面の URL は、https の公開先が分かるときだけ作る（#139）", () => {
+  expect(runUrl("https://action.example.com", "r_abc123def")).toBe("https://action.example.com/action/runs/r_abc123def");
+  for (const origin of [undefined, "", "http://action.example.com", "action.example.com", "https://action.example.com/x"]) expect(runUrl(origin, "r_abc123def")).toBeNull();
+});
+
+test("run の画面は、理由と出力の末尾を escape して出す。まだ終わっていなければそう書く（#139）", () => {
+  const output = { tail: "<script>alert(1)</script>\n", bytes: 20_000, truncated: true };
+  const failed = runPage(taskRun({ exitCode: 3, error: { kind: "exit", message: { code: "task_exit", args: { code: 3 } } } }), output, "en");
+  expect(failed).toContain('data-state="failed"');
+  expect(failed).toContain("Exited with code 3");
+  expect(failed).not.toContain("<script");
+  expect(failed).toContain("alert(1)");
+  expect(failed).toContain("Only the last 16 KiB is kept");
+  const running = runPage(taskRun({ state: "running", exitCode: undefined, error: undefined }), null, "ja");
+  expect(running).toContain('data-state="running"');
+  expect(running).not.toContain("<pre");
+  expect(running).toContain("終わると出力が出ます");
+  expect(runPage(taskRun(), { tail: "", bytes: 0, truncated: false }, "en")).toContain("There is no output");
 });
 
 test("isolated は真偽値だけを受け、env と一緒には使えない。書かない task の形は変わらない", () => {

@@ -233,7 +233,7 @@ export async function commentIssue(token: string, repo: string, n: number, body:
   await (await request(`/repos/${repo}/issues/${n}/comments`, token, fetchFn, { method: "POST", body: { body } })).body?.cancel();
 }
 
-export async function writeCommitStatus(token: string, repo: string, sha: string, s: { state: string; context: string; description: string }, fetchFn: typeof fetch = fetch): Promise<void> {
+export async function writeCommitStatus(token: string, repo: string, sha: string, s: { state: string; context: string; description: string; target_url?: string }, fetchFn: typeof fetch = fetch): Promise<void> {
   await (await request(`/repos/${repo}/statuses/${sha}`, token, fetchFn, { method: "POST", body: s })).body?.cancel();
 }
 

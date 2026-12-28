@@ -204,7 +204,13 @@ const app = new Hono();
 app.post("/api/runs", (await import("../../routes/api/runs")).POST as never);
 app.get("/api/runs", (await import("../../routes/api/runs")).GET as never);
 app.get("/api/runs/:id", (await import("../../routes/api/runs/[id]")).GET as never);
+app.get("/action/runs/:id", (await import("../../routes/action/runs/[id]")).GET as never);
 app.post("/api/runs/:id/messages", (await import("../../routes/api/runs/[id]/messages")).POST as never);
+/** ログインした人が開く画面。API トークンは付けない */
+export async function open(path: string) {
+  const res = await app.request(`${HOST}${path}`);
+  return { status: res.status, headers: res.headers, body: await res.text() };
+}
 export async function call(method: string, path: string, body?: unknown) {
   const res = await app.request(`${HOST}${path}`, { method, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
   return { status: res.status, retryAfter: res.headers.get("retry-after"), body: (await res.json()) as any };

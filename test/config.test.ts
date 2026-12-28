@@ -72,6 +72,12 @@ test("同時に動かすコンテナの数は、設定ファイルの limits.con
   expect(voidConfig(parseSettings({ name: "action", access, limits: { containers: 3 } })).worker?.vars?.MAX_CONTAINERS).toBe("3");
   for (const containers of [0, -1, 1.5, 2.5]) expect(() => parseSettings({ name: "action", limits: { containers } })).toThrow("limits.containers");
 });
+test("run の画面へのリンクの元は、公開先が決まっているときだけ Worker に渡す（#139）", () => {
+  const origin = (s: Record<string, unknown>) => voidConfig(parseSettings({ name: "action", ...s })).worker?.vars?.PUBLIC_ORIGIN;
+  expect(origin({ access, domain: "action.example.com", workersSubdomain: "example" })).toBe("https://action.example.com");
+  expect(origin({ access, workersSubdomain: "example" })).toBe("https://action.example.workers.dev");
+  for (const s of [{ access }, { domain: "action.example.com" }]) expect(origin(s)).toBe("");
+});
 test("limits.containers の1は、理由と直し方を出して断る（#96）", () => {
   const refuse = () => parseSettings({ name: "action", limits: { containers: 1 } });
   expect(refuse).toThrow("limits.containers must be an integer of 2 or more");

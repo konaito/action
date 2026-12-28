@@ -284,7 +284,10 @@ Access の2つのヘッダは、上の「呼び方」と同じく付ける。`ta
 | `failed` | `failure` |
 | 中止、台の停止（`error.kind` が `stopped`） | `error` |
 
-- 名前（`context`）は `action/<taskの名前>` に決まっている。説明の文も決まった文で、命令の出力は入れない。命令からは、宛先も名前も文も変えられない。結果を決めるのは、命令の終了コードだけである
+- 名前（`context`）は `action/<taskの名前>` に決まっている。説明の文は、run の状態、失敗の種類、終了コード、時間の上限だけから作る。命令の出力と `input` は入れない。命令は、終了コードのほかに、宛先も名前も文も変えられない
+- 失敗の文は、命令の失敗なら `The task failed with exit code 3`、時間切れなら `The task was stopped at its time limit of 5 minutes (exit code 143)`、命令を始められなかったときは `The task could not be started (needs-env)` の形になる
+- リンク（`target_url`）は、run の画面 `/action/runs/<run の id>` を指す。画面は、状態、失敗の理由、出力の末尾16KiBを出す。`/action` の下なので、見るには Access のログインが要る。決まった命令の run だけを出し、ほかの run と、記録が消えた run は 404 になる
+- リンクの元は、`action.config.json` の `domain`、無ければ `name` と `workersSubdomain` である。どちらも無いか `access` が無ければ、リンクを付けずに書く
 - `sha` は命令に `ACTION_TASK_SHA` で渡す。走らせる命令は、今までどおり既定のブランチの先頭の commit で決まる。`sha` の中身を試すには、命令が自分で `git fetch` する
 - `status` を宣言していない task では、`sha` を命令に渡すだけで、何も書かない
 - 形が違えば 400 `sha_invalid` で断る。その commit が repo にあるかは、受けるときに調べない。無ければ書けず、理由を残す

@@ -853,7 +853,22 @@ const CHANGE = {
   not_allowed: ["Not allowed", "許さない"],
 } as const;
 
-export const TABLES = { ERRORS, HTML, LINK, SCRIPT, CHAT, UNIT, READ, CHANGE };
+/** 決まった命令の run の結果の画面（lib/run-page.ts）。commit status のリンクの先 */
+const RUN = {
+  title: ["Task {task} of {repo}", "{repo} の task {task}"],
+  queued: ["Waiting", "順番待ち"],
+  starting: ["Starting", "始めています"],
+  running: ["Running", "動いています"],
+  done: ["Succeeded", "成功"],
+  failed: ["Failed", "失敗"],
+  cancelled: ["Cancelled", "中止"],
+  not_yet: ["The output appears here after the run ends. Reload this page to check.", "終わると出力が出ます。読み込み直して確かめてください。"],
+  output: ["Output", "出力"],
+  none: ["There is no output.", "出力はありません。"],
+  truncated: ["Only the last 16 KiB is kept.", "残しているのは末尾の16KiBだけです。"],
+} as const satisfies Record<string, Pair>;
+
+export const TABLES = { ERRORS, HTML, LINK, SCRIPT, CHAT, UNIT, READ, CHANGE, RUN };
 
 export type Code = keyof typeof ERRORS;
 type Vars<S> = S extends `${string}{${infer P}}${infer R}` ? P | Vars<R> : never;
@@ -918,6 +933,7 @@ export const textOf = (e: unknown): Text => (e instanceof AppError ? e.msg : red
 export const html = (key: keyof typeof HTML, lang: Lang): string => HTML[key][at(lang)];
 export const linkText = (key: keyof typeof LINK, lang: Lang, repo: string): string => LINK[key][at(lang)].replaceAll("{repo}", () => repo);
 export const changeText = (lang: Lang) => Object.fromEntries(Object.entries(CHANGE).map(([k, v]) => [k, v[at(lang)]])) as Record<keyof typeof CHANGE, string>;
+export const runText = (lang: Lang) => Object.fromEntries(Object.entries(RUN).map(([k, v]) => [k, v[at(lang)]])) as Record<keyof typeof RUN, string>;
 export const chatText = (lang: Lang): Record<string, string> => Object.fromEntries(Object.entries(CHAT).map(([k, v]) => [k, v[at(lang)]]));
 export const scriptText = (lang: Lang): Record<string, string> => Object.fromEntries(Object.entries(SCRIPT).map(([k, v]) => [k, v[at(lang)]]));
 export const unitText = (lang: Lang) => Object.fromEntries(Object.entries(UNIT).map(([k, v]) => [k, v[at(lang)]])) as Record<keyof typeof UNIT, string>;

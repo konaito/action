@@ -148,6 +148,7 @@ import {
   runFileBody,
   runFileName,
   startFailure,
+  runUrl,
   taskOutput,
   TASKS_FILE,
   usesClaude,
@@ -2024,11 +2025,12 @@ class WorkspaceObject extends DurableObject<Env> {
     };
     if (!r?.sha) return settle(null);
     const s = statusOf(r);
+    const link = runUrl(this.env.PUBLIC_ORIGIN, r.id);
     const before = await this.kv.get<CommitStatus>(commitStatusKey(r.id));
     try {
       const t = tokenFor(await this.tokens(), r.repo);
       if (!t) throw new GitHubError(msg("github_token_missing", { owner: r.repo.split("/")[0] }), 401);
-      await writeCommitStatus(await this.unseal(t), r.repo, r.sha, s);
+      await writeCommitStatus(await this.unseal(t), r.repo, r.sha, link ? { ...s, target_url: link } : s);
       await this.kv.put(commitStatusKey(r.id), { state: s.state, error: null } satisfies CommitStatus);
     } catch (e) {
       await this.kv.put(commitStatusKey(r.id), { state: before?.state ?? null, error: textOf(e) } satisfies CommitStatus);
@@ -2079,10 +2081,16 @@ class WorkspaceObject extends DurableObject<Env> {
     const refused = refuseRun(await this.scopeOfToken(tokenId), { repo: r.repo });
     return refused ? { status: 403, error: refused } : { status: 200, run: r };
   }
-  /** 決まった命令の run の出力の末尾。run の記録と別の鍵に置き、GET /api/runs/:id だけが読む。終わる前と、ほかの種類の run は null */
+  /** 決まった命令の run の出力の末尾。run の記録と別の鍵に置き、GET /api/runs/:id と run の画面（taskRunView）だけが読む。終わる前と、ほかの種類の run は null */
   async runOutput(id: string, tokenId: string): Promise<TaskOutput | null> {
     const r = await this.run(id, tokenId);
     return r.status === 200 && r.run.kind === "task" ? ((await this.kv.get<TaskOutput>(outputKey(id))) ?? null) : null;
+  }
+
+  /** ログインした人の画面（/action/runs/<id>）だけが呼ぶ。決まった命令の run だけを返す */
+  async taskRunView(id: string): Promise<{ run: Run; output: TaskOutput | null } | null> {
+    const r = await this.getRun(id);
+    return r?.kind === "task" ? { run: r, output: (await this.kv.get<TaskOutput>(outputKey(id))) ?? null } : null;
   }
 
   /** 新しい順。repo、state、source で絞り、その API トークンの範囲の中だけを返す */
