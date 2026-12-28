@@ -26,6 +26,13 @@ const TICK_MS = 60_000;
 /** getSandbox は小文字に直し、1〜63文字だけを受ける（#25） */
 const UNIT_ID = /^[a-z0-9][a-z0-9-]{0,62}$/;
 export const isUnitId = (id: string) => UNIT_ID.test(id) && id !== MAIN;
+/**
+ * GitHub に書けず、秘密も置かない、決まった命令の run の台（#135、docs/03 の「隔離した台」）。1つの run だけが使う。
+ * 印を記録でなく id に置くのは、記録が欠けても、前の版に戻しても、値を付ける側に倒れないため
+ */
+const ISOLATED = "iso-";
+export const isolatedUnitId = (run: string) => `${ISOLATED}${run.replace(/^r_/, "")}`;
+export const isIsolatedUnit = (id: string | null | undefined): boolean => id?.startsWith(ISOLATED) === true;
 /** 台の Durable Object の名前。台帳の名前（main）と重ならない */
 export const unitName = (id: string) => `container:${id}`;
 

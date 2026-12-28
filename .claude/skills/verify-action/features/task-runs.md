@@ -11,6 +11,9 @@
 - ファイルが無い、決まりに合わない、名前が無いときは 400（`task_invalid`、`task_not_found`）。同じ repo の同じ task が動いている間は 409
 - `claude` が `true` の task には Claude の目印と `NODE_EXTRA_CA_CERTS` を渡し、命令の中の `claude -p` が Worker の中継を通る
 
+- `input` は命令に `ACTION_TASK_INPUT` で渡り、応答と記録に出ない。同じ task でも `input` が違えば 409 にならない
+- `isolated` が `true` の task は `iso-` で始まるコンテナで動き、その repo の clone と fetch のほかは GitHub の値が付かない。run が終わるとコンテナがすぐ止まる
+
 ## How to get to it (user POV)
 画面は無い。API だけで使う。repo の環境変数は `/action` の「repo の環境変数」（`#env-section`）で保存する。
 

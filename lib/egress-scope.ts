@@ -5,7 +5,7 @@
 import { Kind, parse, type FieldNode, type FragmentDefinitionNode, type OperationDefinitionNode, type SelectionSetNode, type ValueNode } from "graphql";
 
 /** repo が null の台は、台帳が repo を決められなかった台で、値を付けない */
-export type Scope = { repo: string | null };
+export type Scope = { repo: string | null; /** 隔離した run の台（#135）。その repo の clone と fetch だけに値を付ける */ isolated?: true };
 export type Narrowed = { kind: "attach" } | { kind: "strip"; what: string } | { kind: "refuse"; what: string; message: string };
 /** node id ごとに、その id が属する repo（owner/repo）。分からなければ null */
 export type NodeRepos = (ids: string[]) => Promise<(string | null)[]>;
@@ -53,9 +53,23 @@ const lower = (s: string) => s.toLowerCase();
 const changes = (repo: string | null) =>
   repo ? `action app: this container only changes ${repo} on GitHub\n` : "action app: this container has no GitHub repository to change\n";
 
+const ISOLATED_REFUSAL = "action app: this container runs an isolated task and cannot write to GitHub\n";
+/**
+ * 隔離した台で値を付けるのは、git がその repo を clone か fetch するときの2つの形だけにする。REST と GraphQL は、読みにも付けない。
+ * 道には run の input が入りうるので、記録に残す what は空にする
+ */
+function narrowIsolated(url: URL, method: string, repo: string | null): Narrowed {
+  const at = url.hostname === "github.com" ? /^\/([^/]+\/[^/]+?)(?:\.git)?\/(info\/refs|git-upload-pack)$/i.exec(url.pathname) : null;
+  if (repo && at && lower(at[1]) === lower(repo) && `${method} ${at[2]}${url.search}` === (at[2] === "info/refs" ? "GET info/refs?service=git-upload-pack" : "POST git-upload-pack")) return { kind: "attach" };
+  const a = access(url, method);
+  const write = a.kind === "graphql" || (a.kind === "repo" ? a.write : a.kind === "other" && !READ.has(method));
+  return write ? { kind: "refuse", what: "", message: ISOLATED_REFUSAL } : { kind: "strip", what: "" };
+}
+
 /** 目印の付いた GitHub への要求を、台の範囲で決める。body は settingsChange が読んだ GraphQL の本文 */
 export async function narrow(req: Request, body: string | undefined, scope: Scope, nodeRepos: NodeRepos): Promise<Narrowed> {
   const url = new URL(req.url);
+  if (scope.isolated) return narrowIsolated(url, req.method, scope.repo);
   const a = access(url, req.method);
   const refuse = (what: string): Narrowed => ({ kind: "refuse", what, message: changes(scope.repo) });
   if (a.kind === "graphql") {

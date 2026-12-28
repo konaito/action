@@ -38,17 +38,17 @@ claude_limit_hold claude_limit_previous claude_unreachable container_lost contai
 github_forbidden github_not_found github_owner_invalid github_owner_not_found github_owner_unreadable github_repo_unreadable
 github_reviews_failed github_reviews_unreadable github_scope_missing github_status github_token_invalid github_token_missing
 github_token_not_found github_token_not_saved github_unauthorized github_unreachable github_user_unreadable id_invalid
-idempotency_key_invalid internal_error invalid_body issue_closed issue_invalid issue_is_pr issue_not_found issue_or_pr mcp_issue_only model_invalid
+idempotency_key_invalid input_invalid internal_error invalid_body issue_closed issue_invalid issue_is_pr issue_not_found issue_or_pr mcp_issue_only model_invalid
 limit_out_of_range limit_out_of_range_integer mcp_oauth_client_invalid mcp_oauth_client_refused mcp_oauth_client_user_mismatch mcp_oauth_denied mcp_oauth_exchange_refused mcp_oauth_issuer_mismatch mcp_oauth_no_registration mcp_oauth_refused mcp_oauth_registration_refused mcp_oauth_state_invalid
 mcp_oauth_unreachable mcp_oauth_unreadable mcp_oauth_unsupported mcp_oauth_url_refused mcp_server_limit mcp_server_name_invalid mcp_server_no_tools mcp_server_not_found mcp_server_runs_invalid mcp_server_status
 mcp_server_token_invalid mcp_server_token_refused mcp_server_too_many_tools mcp_server_tools_invalid mcp_server_unreachable mcp_server_url_invalid month_limit container_limit container_id_invalid environment_conflict new_invalid no_route not_running pr_from_fork pr_invalid pr_not_found pr_nothing_to_fix pr_only_fields pr_session_not_found
 parked_exists parked_missing parked_restore_failed parked_verify_failed
-queue_full relay_code_refused repo_archived repo_busy repo_invalid repo_container_limit repo_month_limit repo_open_interrupted repo_open_stopped repo_required run_cancelled run_ended run_exists run_target_issue run_target_task github_file_unreadable task_invalid task_not_found task_exit task_timeout task_spawn_failed task_too_large task_lost task_needs_env
+queue_full relay_code_refused repo_archived repo_busy repo_invalid repo_container_limit repo_month_limit repo_open_interrupted repo_open_stopped repo_required run_cancelled run_ended run_exists run_target_issue run_target_task github_file_unreadable task_invalid task_not_found task_exit task_input_missing task_timeout task_spawn_failed task_too_large task_lost task_needs_env
 run_follow_up_failed run_issue_closed run_needs_input run_no_pr run_no_thread run_not_found run_pr_missing run_start_failed
 run_queue_timeout run_start_interrupted run_thread_stopped run_timeout run_timeout_unreadable run_without_pr run_without_pr_reply save_failed secret_invalid
 change_arguments_invalid change_empty change_form_invalid change_model_invalid change_not_found change_raise_too_high change_stale change_too_many
 session_gone session_not_found settings_chat_container_limit source_invalid state_invalid stopped stopped_boot_failed stopped_by_user stopped_disabled stopped_idle
-stopped_env_conflict stopped_key_changed stopped_lost stopped_month_limit stopped_session_limit stopping t3_mcp_error t3_mcp_failed t3_mcp_status
+stopped_env_conflict stopped_key_changed stopped_lost stopped_month_limit stopped_run_ended stopped_session_limit stopping t3_mcp_error t3_mcp_failed t3_mcp_status
 t3_mcp_unauthorized t3_thread_id_missing t3_token_rejected text_invalid thread_id_invalid unknown_field unknown_reason url_invalid`;
 test("API の code は変わらない", () => {
   expect(Object.keys(TABLES.ERRORS).sort()).toEqual(CODES.split(/\s+/).sort());
@@ -102,7 +102,7 @@ test("script が引く文は表にあり、要る値を全部渡している。�
   expect(() => new Function(script.replace(/<\/script>[\s\S]*/, ""))).not.toThrow();
   const keys = Object.keys(scriptText("en"));
   const used = new Set([...script.matchAll(/\bt\(([^()]*?)(?:,\s*\{|\))/g)].flatMap((m) => [...m[1].matchAll(/(?<!=== )"([\w-]+)"/g)].map((x) => x[1])));
-  const reasons: Record<StopReason, true> = { idle: true, "max-session": true, "month-limit": true, disabled: true, user: true, "key-changed": true, lost: true, "boot-failed": true, "env-conflict": true };
+  const reasons: Record<StopReason, true> = { idle: true, "max-session": true, "month-limit": true, disabled: true, user: true, "key-changed": true, lost: true, "boot-failed": true, "env-conflict": true, "run-ended": true };
   const families: Record<string, string[]> = {
     phase_: ["stopped", "starting", "running", "stopping"],
     reason_: Object.keys(reasons),

@@ -240,3 +240,72 @@ test("値は、出力の末尾を伏せたもののほか、run の記録、ロ�
   expect((await api.runOutput(id, "t_1"))!.tail).toBe("token=[redacted]\n");
   expect(JSON.stringify({ stores: everyStore(), logs })).not.toContain("MARK");
 });
+
+// ---- 呼び手が1回だけ渡す input（#135）
+
+const INPUT = "MARK-input-$(id)-0123";
+const send = (input: string | null, key: string | null = null, task = "plain") => api.createRun({ repo: "octo/app", task, input, source: null }, "t_1", key);
+
+test("input は ACTION_TASK_INPUT で命令に渡し、引数には入れない。出力から伏せ、終わると包みを消し、記録とログに値を残さない", async () => {
+  await setup();
+  const r = await send(INPUT);
+  const id = r.run!.id;
+  expect(stored(`runIn:${id}`)).toBeString();
+  const t = await launched(id);
+  expect(t.launch).toMatchObject({ argv: ["true"], env: { ACTION_TASK_INPUT: INPUT }, redact: ["ACTION_TASK_INPUT"] });
+  expect(JSON.stringify({ r, stores: everyStore(), logs })).not.toContain("MARK");
+  endTask(t, { exitCode: 1, tail: `got ${INPUT}\n` });
+  await ended(id);
+  expect((await api.runOutput(id, "t_1"))!.tail).toBe("got [redacted]\n");
+  expect(stored(`runIn:${id}`)).toBeUndefined();
+  expect(JSON.stringify({ stores: everyStore(), logs })).not.toContain("MARK");
+});
+
+test("input の無い run には ACTION_TASK_INPUT を渡さない。前の版の Worker が input を省いて呼んでも同じに扱う", async () => {
+  await setup();
+  expect((await launched((await send(null)).run!.id)).launch).toMatchObject({ env: {}, redact: [] });
+  const old = await ask("plain");
+  expect([old.status, old.error?.code]).toEqual([409, "run_exists"]);
+  expect((await launched(await accepted("report"))).launch.env).toEqual({ REPORT_TOKEN: VALUE });
+});
+
+test("同じ task でも input が違えば別の仕事として受け、同じなら 409 でその run を返す。応答に値を入れない", async () => {
+  await setup({ MAX_CONTAINERS: "4" });
+  const [none, a, b] = [await send(null), await send("MARK-a"), await send("MARK-b")];
+  expect([none.status, a.status, b.status]).toEqual([202, 202, 202]);
+  for (const [again, first] of [[await send(null), none], [await send("MARK-a"), a], [await send("MARK-b"), b]]) {
+    expect([again.status, again.error?.code, again.run?.id]).toEqual([409, "run_exists", first.run!.id]);
+    expect(JSON.stringify(again)).not.toContain("MARK");
+  }
+  endTask(await launched(a.run!.id));
+  await ended(a.run!.id);
+  expect((await send("MARK-a")).status).toBe(202);
+});
+
+test("同じ input を同時に送っても、受けるのは1件だけ。同じ Idempotency-Key なら input が違っても前の run を返す", async () => {
+  await setup({ MAX_CONTAINERS: "4" });
+  const same = await Promise.all([send("MARK-a"), send("MARK-a"), send("MARK-a")]);
+  expect(same.map((r) => r.status).sort()).toEqual([202, 409, 409]);
+  const keyed = await Promise.all([send("MARK-k", "k1"), send("MARK-k", "k1")]);
+  expect(keyed.map((r) => r.status).sort()).toEqual([200, 202]);
+  expect(await send("MARK-z", "k1")).toMatchObject({ status: 200, run: { id: keyed[0].run!.id } });
+});
+
+test("input の包みを読めなければ、値の無いまま走らせずに failed にする。中止と、始められなかった命令でも値を残さない", async () => {
+  await setup({ MAX_CONTAINERS: "2" });
+  const first = (await send(INPUT)).run!.id;
+  await launched(first);
+  const lost = (await send("MARK-lost")).run!.id;
+  put(`runIn:${lost}`, "AAAA");
+  await api.cancelRun(first, "t_1");
+  expect(stored(`runIn:${first}`)).toBeUndefined();
+  await ended(lost);
+  expect(run(lost)).toMatchObject({ state: "failed", error: { kind: "internal", message: msg("task_input_missing") } });
+  expect(taskOf(lost)).toBeUndefined();
+
+  const spawn = (await send(INPUT)).run!.id;
+  endTask(await launched(spawn), { exitCode: null, spawnError: `spawn true ENOENT ${INPUT}` });
+  await ended(spawn);
+  expect(run(spawn).error?.message).toEqual(msg("task_spawn_failed", { reason: "spawn true ENOENT [redacted]" }));
+  expect(JSON.stringify({ stores: everyStore(), logs })).not.toContain("MARK");
+});

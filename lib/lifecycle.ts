@@ -17,6 +17,7 @@ import { applyClaudeConfig, saveClaudeConfig, type ClaudeConfig } from "./claude
 import { CLAUDE_PURPOSE, type StoredKey } from "./claude-auth";
 import type { Container, MAIN_CONTAINER } from "./container";
 import { open, seal } from "./crypto";
+import { isIsolatedUnit } from "./fleet";
 import { monthOf, stopReason, turnSeenAt, usedMs, type Limits, type StopReason, type Usage } from "./limits";
 import { actionable, CLUES_MS, type StoredLink } from "./links";
 import type { T3Providers } from "./t3-settings";
@@ -149,6 +150,10 @@ export class Lifecycle {
   private get kv() {
     return this.ctx.storage;
   }
+  /** 隔離した run の台（#135）。中のコードを信用しないので、台が作る記録を台帳にも R2 にも写さず、前の退避も戻さない */
+  private get isolated() {
+    return isIsolatedUnit(this.unit?.id);
+  }
   private get isMain() {
     return (this.unit?.id ?? MAIN) === MAIN;
   }
@@ -265,7 +270,7 @@ export class Lifecycle {
       await this.container.trustEgressCa();
       await mark("container");
       if (!(await booting())) return;
-      const savedAt = await this.backups.restoreLatest();
+      const savedAt = this.isolated ? 0 : await this.backups.restoreLatest();
       await mark("restored");
       if (await this.ledger.reconcileParked(savedAt)) await mark("unparked");
       if (!(await booting())) return;
@@ -330,7 +335,7 @@ export class Lifecycle {
    * 台帳の記録（log）は60件までなので、読めなかったことを台帳に知らせるのは起動のときの1回だけにする
    */
   private async reportEnvironment(s: Session, booting: boolean): Promise<StopReason | null> {
-    if (!this.unit || (!booting && s.environment)) return null;
+    if (!this.unit || this.isolated || (!booting && s.environment)) return null;
     const environment = await this.container.environmentId().catch(() => null);
     if (!environment && !booting) return null;
     const conflict = await this.unit.ready(s, environment);
@@ -374,13 +379,13 @@ export class Lifecycle {
     // run が動いている間は、ターンが動いているのと同じに扱う（質問の答えを待つ間や、やり直しの間隔の間も止めない）
     if (await this.ledger.runTick()) s = { ...s, lastTurnAt: Date.now() };
     // 履歴の控え。止まっても一覧が開くよう、動いている間に写す。失敗しても投げない
-    await this.ledger.syncSessions();
+    if (!this.isolated) await this.ledger.syncSessions();
     await this.ledger.pruneWorktrees();
     let turnActive = false;
     let latest: unknown;
     let codexAuthAt: number | null | undefined;
     let moved: unknown;
-    try {
+    if (!this.isolated) try {
       const t = await this.container.turns(true, await this.copySince());
       moved = t.moved;
       turnActive = t.active > 0;
@@ -397,7 +402,7 @@ export class Lifecycle {
     const lastTurnAt = turnSeenAt({ prev: s.lastTurnAt, now, active: turnActive, latest });
     // ターンが終わった直後、長いターンの途中、Codex のログインが書き換わった直後に、動かしたまま保存する
     let savedAt = s.savedAt;
-    if (checkpointDue({ wasActive: Boolean(s.turnActive), active: turnActive, now, savedAt: s.savedAt, seenCodexAuthAt: s.codexAuthAt, codexAuthAt, latestTurnAt: latest })) {
+    if (!this.isolated && checkpointDue({ wasActive: Boolean(s.turnActive), active: turnActive, now, savedAt: s.savedAt, seenCodexAuthAt: s.codexAuthAt, codexAuthAt, latestTurnAt: latest })) {
       try {
         await this.backups.saveTo(true);
         await this.ledger.sweepParked();
@@ -494,7 +499,7 @@ export class Lifecycle {
   }
 
   private async shutdown(s: Session) {
-    if (s.reason !== "boot-failed" && (await this.container.running())) {
+    if (!this.isolated && s.reason !== "boot-failed" && (await this.container.running())) {
       // 止めると決めてから送られたターンがあれば、止めるのをやめる。確かめている間に人が止めたら、やめない
       const t = s.reason === "idle" ? await this.container.turns().catch(() => null) : null;
       const lastTurnAt = t ? turnSeenAt({ prev: s.lastTurnAt, now: Date.now(), active: t.active > 0, latest: s.apiOnly === true ? undefined : t.latestTurnAt }) : s.lastTurnAt;

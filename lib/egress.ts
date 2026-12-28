@@ -9,6 +9,7 @@
 import type { ClaudeAuth } from "./claude-auth";
 import type { MAIN_CONTAINER } from "./container";
 import { narrow, githubNodeRepos, type NodeRepos, type Scope } from "./egress-scope";
+import { isIsolatedUnit } from "./fleet";
 import { isUnitId } from "./fleet";
 
 /** Worker の入口が中継の要求を見分ける印。外から来た要求には props が無い。前の版が起こしたコンテナも送ってくるので、値と形を変えない */
@@ -225,7 +226,10 @@ export async function relay(
   const check = await settingsChange(req);
   if (check.refuse) return new Response("action app: changing repository or organization settings from the container is refused\n", { status: 403 });
   const read = check.body === undefined ? req : new Request(req.url, { method: req.method, headers: req.headers, body: check.body });
-  const s = await secrets(from);
+  const given = await secrets(from);
+  // 隔離した台かどうかは、台帳の答えでなく Sandbox の props の id で決める。台帳が範囲を返し間違えても、書き込みに値を付けない
+  const isolated = isIsolatedUnit(from.container);
+  const s: EgressSecrets = isolated ? { ...given, scope: { repo: given.scope?.repo ?? null, isolated: true } } : given;
   const url = new URL(req.url);
   const auth = GITHUB_HOSTS.has(url.hostname) ? req.headers.get("authorization") : null;
   const placeholder = auth !== null && hasGitHubPlaceholder(auth);
@@ -239,7 +243,7 @@ export async function relay(
   }
   const next = authorize(read, s, attach);
   if (next instanceof Response) {
-    if (!quietRefusal(req)) console.warn(`egress refused: ${req.method} ${url.hostname}${url.pathname}`.slice(0, 200));
+    if (!quietRefusal(req)) console.warn(`egress refused: ${req.method} ${url.hostname}${isolated ? "" : url.pathname}`.slice(0, 200));
     return next;
   }
   const sent = next.headers.get("authorization");

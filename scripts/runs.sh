@@ -4,7 +4,7 @@
 #   ./scripts/runs.sh <命令>
 #
 #   post <owner/repo> <issue> [Idempotency-Key]   run を並べる。本文は RUNS_MODEL（既定 claude-haiku-5-5、空にすると省く）と RUNS_SOURCE を足す
-#   task <owner/repo> <task> [Idempotency-Key]    .action/tasks.json の決まった命令の run を並べる。本文は RUNS_SOURCE を足す
+#   task <owner/repo> <task> [Idempotency-Key]    .action/tasks.json の決まった命令の run を並べる。本文は RUNS_SOURCE と RUNS_INPUT（命令に渡す input）を足す
 #   get <run の id>        1件
 #   list [クエリ]          一覧（例: 'state=failed&source=ci'）
 #   cancel <run の id>     途中で止める
@@ -39,7 +39,7 @@ case "${1:-}" in
     call "200 202" -X POST "$RUNS_URL/api/runs" ${4:+-H "idempotency-key: $4"} -d "$body" ;;
   task)
     [ $# -ge 3 ] || die "task <owner/repo> <task> [Idempotency-Key]"
-    body=$(jq -cn --arg repo "$2" --arg task "$3" --arg source "${RUNS_SOURCE:-}" '{repo:$repo,task:$task} + (if $source == "" then {} else {source:$source} end)')
+    body=$(jq -cn --arg repo "$2" --arg task "$3" --arg source "${RUNS_SOURCE:-}" '{repo:$repo,task:$task} + (if $source == "" then {} else {source:$source} end) + (if (env.RUNS_INPUT // "") == "" then {} else {input:env.RUNS_INPUT} end)')
     call "200 202" -X POST "$RUNS_URL/api/runs" ${4:+-H "idempotency-key: $4"} -d "$body" ;;
   get) call 200 "$RUNS_URL/api/runs/$2" ;;
   list) call 200 "$RUNS_URL/api/runs${2:+?$2}" ;;

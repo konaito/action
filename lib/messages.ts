@@ -25,6 +25,7 @@ const ERRORS = {
   issue_or_pr: ["Use either issue or pr, not both", "issue と pr はどちらか1つにしてください"],
   issue_invalid: ["issue must be an integer of 1 or more", "issue は1以上の整数で書いてください"],
   pr_invalid: ["pr must be an integer of 1 or more", "pr は1以上の整数で書いてください"],
+  input_invalid: ["input must be 1 to 256 printable ASCII characters", "input は1〜256字の、印字できる ASCII の文字にしてください"],
   source_invalid: ["source must be up to 64 letters, digits or ._:/- characters", "source は64文字までの英数字と ._:/- にしてください"],
   limit_out_of_range: ["{name} must be a number from {min} to {max}", "{name} は {min} から {max} までの数にしてください"],
   limit_out_of_range_integer: ["{name} must be a whole number from {min} to {max}", "{name} は {min} から {max} までの整数にしてください"],
@@ -246,6 +247,7 @@ const ERRORS = {
     "命令と、命令に渡す環境変数が、1つの命令に渡せる {kib}KiB を超えています",
   ],
   task_lost: ["The command's state was lost in the container", "コンテナの中で命令の状態が見つからなくなりました"],
+  task_input_missing: ["Did not run because the saved input could not be read. Start the task again", "保存した input を読めなかったので、走らせずに終わりました。task をもう一度始めてください"],
   task_needs_env: [
     "Did not run because these repository environment variables are not set: {names}. Save them on the action page and start the task again",
     "repo の環境変数が足りないので走らせませんでした: {names}。action の画面で保存してから、もう一度頼んでください",
@@ -341,6 +343,7 @@ const ERRORS = {
   stopped_by_user: ["Stopped from the page", "画面から止めました"],
   stopped_key_changed: ["Stopped because the credentials changed", "認証の情報が変わったので止めました"],
   stopped_lost: ["The container stopped unexpectedly", "コンテナが途中で止まりました"],
+  stopped_run_ended: ["Stopped because its isolated run ended", "隔離した run が終わったので止めました"],
   stopped_env_conflict: ["Stopped because another container uses the same T3 Code environment id", "同じ T3 Code の environment id を別のコンテナが使っているので止めました"],
   stopped_boot_failed: ["The container could not start", "コンテナの起動に失敗しました"],
 
@@ -640,6 +643,7 @@ const SCRIPT = {
   reason_lost: ["The container stopped unexpectedly", "コンテナが途中で止まりました"],
   "reason_boot-failed": ["Could not start", "起動に失敗しました"],
   "reason_env-conflict": ["Stopped because another container uses the same T3 Code environment id", "同じ T3 Code の environment id を別のコンテナが使っているので止めました"],
+  "reason_run-ended": ["Stopped because its isolated run ended", "隔離した run が終わったので止めました"],
   "kind_api-key": ["API key", "API キー"],
   "kind_setup-token": ["Setup token", "setup-token"],
   "kind_fine-grained": ["fine-grained", "fine-grained"],

@@ -158,7 +158,7 @@ export type Usage = { month: string; ms: number };
 /** 今月の使った時間。月が変わっていれば0から数える */
 export const usedMs = (u: Usage | undefined, now: number) => (u && u.month === monthOf(now) ? u.ms : 0);
 
-export type StopReason = "idle" | "max-session" | "month-limit" | "disabled" | "user" | "key-changed" | "lost" | "boot-failed" | "env-conflict";
+export type StopReason = "idle" | "max-session" | "month-limit" | "disabled" | "user" | "key-changed" | "lost" | "boot-failed" | "env-conflict" | "run-ended";
 
 /**
  * 最後にターンが動いた時刻。見回りで動いているのを見たか、コンテナの t3 の記録（latest）に前より新しいターンがあれば進める（#72）。
