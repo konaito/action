@@ -291,7 +291,7 @@ export const github = {
   /** そのほかの道に置いたファイル。道から中身を引く */
   files: {} as Record<string, string>,
   /** 書かれた commit status と、次から返す失敗の番号。0 はつながらない */
-  statuses: [] as { repo: string; sha: string; state: string; context: string; description: string }[], statusFails: [] as number[],
+  statuses: [] as { repo: string; sha: string; state: string; context: string; description: string; target_url?: string }[], statusFails: [] as number[],
 };
 const pull = (p: { number: number; branch: string }) => ({
   number: p.number, html_url: `https://github.com/octo/app/pull/${p.number}`, title: `PR ${p.number}`, body: "", state: "open", merged_at: null, head: { ref: p.branch, sha: "abc", repo: { full_name: "octo/app" } }, base: { ref: "main" },
@@ -310,7 +310,7 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
     const fail = github.statusFails.shift();
     if (fail === 0) throw new Error("connection refused");
     if (fail) return Response.json({}, { status: fail });
-    github.statuses.push({ repo: status[1], sha: status[2], ...((await req.json()) as { state: string; context: string; description: string }) });
+    github.statuses.push({ repo: status[1], sha: status[2], ...((await req.json()) as { state: string; context: string; description: string; target_url?: string }) });
     return Response.json({ id: 1 }, { status: 201 });
   }
   if (url.pathname === "/repos/octo/app" || url.pathname === "/repos/octo/other") return Response.json({ full_name: url.pathname.slice(7), private: true, default_branch: "main", archived: false });

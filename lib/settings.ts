@@ -94,6 +94,8 @@ export function voidConfig(s: Settings): Parameters<typeof defineConfig>[0] {
         CF_ACCESS_AUD: s.access?.aud ?? "",
         CF_ACCESS_RUNS_AUD: s.access?.runsAud ?? "",
         CF_ACCESS_MCP_AUD: s.access?.mcpAud ?? "",
+        // commit status に付ける run の画面のリンクの元。公開先が決まっていなければ空で、リンクを付けない
+        PUBLIC_ORIGIN: open && hostOf(s) ? `https://${hostOf(s)}` : "",
         // 費用の歯止め（lib/limits.ts）
         MAX_CONTAINER_HOURS_PER_MONTH: String(s.limits?.monthlyHours ?? 40),
         MAX_SESSION_HOURS: String(s.limits?.sessionHours ?? 6),

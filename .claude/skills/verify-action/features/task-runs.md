@@ -13,10 +13,10 @@
 
 - `input` は命令に `ACTION_TASK_INPUT` で渡り、応答と記録に出ない。同じ task でも `input` が違えば 409 にならない
 - `isolated` が `true` の task は `iso-` で始まるコンテナで動き、その repo の clone と fetch のほかは GitHub の値が付かない。run が終わるとコンテナがすぐ止まる
-- `sha` を渡すと命令に `ACTION_TASK_SHA` で渡り、`status` が `true` の task なら、その commit に `action/<task>` の commit status が付く。`GET /api/runs/:id` の `commitStatus` に、書けた値か理由が入る
+- `sha` を渡すと命令に `ACTION_TASK_SHA` で渡り、`status` が `true` の task なら、その commit に `action/<task>` の commit status が付く。文に終了コードか時間切れが出て、リンクは `/action/runs/<id>` を指す。手元の vite では、公開先が無いのでリンクは付かない。`GET /api/runs/:id` の `commitStatus` に、書けた値か理由が入る
 
 ## How to get to it (user POV)
-画面は無い。API だけで使う。repo の環境変数は `/action` の「repo の環境変数」（`#env-section`）で保存する。
+始める画面は無く、API だけで使う。結果は `/action/runs/<id>`（commit status のリンクの先）でも読める。repo の環境変数は `/action` の「repo の環境変数」（`#env-section`）で保存する。
 
 ## Driving it
 試験用の private repo の既定のブランチに、次の `.action/tasks.json` を置く（PR を出してマージする）。どれも repo を変えない。外へ出るのは、deps が PyPI から依存を取る分と、claude が Anthropic に送る分だけである。

@@ -252,11 +252,25 @@ export type CommitState = "pending" | "success" | "failure" | "error";
 /** 最後に書けた値と、書けなかった理由。run の成否は変えない */
 export type CommitStatus = { state: CommitState | null; error: Text | null };
 /** 書くのは Worker だけで、宛先は run の repo、名前は task の名前から決める。命令の出力は入れない */
-export const statusOf = (r: Pick<Run, "task" | "state" | "error">): { state: CommitState; context: string; description: string } => {
+export const statusOf = (r: Pick<Run, "task" | "state" | "error" | "exitCode" | "spec">): { state: CommitState; context: string; description: string } => {
   const state = r.state === "done" ? "success" : r.state === "cancelled" || (r.state === "failed" && r.error?.kind === "stopped") ? "error" : r.state === "failed" ? "failure" : "pending";
-  const said = { pending: "The task is waiting or running", success: "The task succeeded", failure: "The task failed", error: "The task was stopped before it finished" };
+  const said = { pending: "The task is waiting or running", success: "The task succeeded", failure: failureOf(r), error: "The task was stopped before it finished" };
   return { state, context: `action/${r.task}`, description: said[state] };
 };
+/** error.message には命令を始められなかった理由などの外の文が入るので使わず、種類と数だけから作る */
+function failureOf(r: Pick<Run, "error" | "exitCode" | "spec">): string {
+  const code = typeof r.error?.message === "object" ? r.error.message.code : null;
+  const exited = typeof r.exitCode === "number" ? r.exitCode : null;
+  if (r.error?.kind === "exit") return `The task failed${exited === null ? "" : ` with exit code ${exited}`}`;
+  if (r.error?.kind !== "timeout") return `The task could not be started${r.error ? ` (${r.error.kind})` : ""}`;
+  if (code === "run_queue_timeout") return "The task did not start before the queue time limit";
+  if (code !== "task_timeout" || !r.spec) return "The run reached its time limit before the task ended";
+  const { timeoutMinutes: n } = r.spec;
+  return `The task was stopped at its time limit of ${n} minute${n === 1 ? "" : "s"}${exited === null ? "" : ` (exit code ${exited})`}`;
+}
+export const RUN_ID = /^r_[a-z0-9]{6,20}$/;
+/** run の画面（routes/action/runs/[id].ts）の URL。origin は lib/settings.ts の PUBLIC_ORIGIN で、公開先が分からなければ空 */
+export const runUrl = (origin: unknown, id: string) => (typeof origin === "string" && /^https:\/\/[a-z0-9.-]+$/.test(origin) ? `${origin}/action/runs/${id}` : null);
 export const publicStatus = (s: CommitStatus, lang: Lang) => ({ state: s.state, error: s.error === null ? null : render(s.error, lang) });
 
 const OUTPUT_BYTES = 16 * 1024;

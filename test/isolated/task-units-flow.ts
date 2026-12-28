@@ -353,6 +353,32 @@ test("0以外の終了コードは failure、中止と台の停止は error を�
   expect(written()).toEqual(["pending", "failure", "pending", "error", "pending", "error"]);
 });
 
+test("公開先の URL が分かれば、run の画面へのリンクを全部の status に付ける。失敗の文に出力と input を入れない（#139）", async () => {
+  await setup({ MAX_CONTAINERS: "3", PUBLIC_ORIGIN: "https://action.example.com" }, CHECK);
+  const bad = (await judge(SHA, "check", INPUT)).run!.id;
+  endTask(await launched(bad), { exitCode: 3, tail: `MARKOUT ${INPUT}\n` });
+  await ended(bad);
+  await pass(MIN);
+  const slow = (await judge()).run!.id;
+  endTask(await launched(slow), { exitCode: 143, timedOut: true, tail: "MARKOUT\n" });
+  await ended(slow);
+  await pass(MIN);
+  const unstarted = (await judge(SHA, "check", INPUT)).run!.id;
+  endTask(await launched(unstarted), { exitCode: null, spawnError: `spawn MARKOUT ENOENT ${INPUT}` });
+  await ended(unstarted);
+  await pass(MIN);
+  const link = (id: string) => `https://action.example.com/action/runs/${id}`;
+  expect(github.statuses.map((s) => [s.state, s.description, s.target_url])).toEqual([
+    ["pending", "The task is waiting or running", link(bad)],
+    ["failure", "The task failed with exit code 3", link(bad)],
+    ["pending", "The task is waiting or running", link(slow)],
+    ["failure", "The task was stopped at its time limit of 5 minutes (exit code 143)", link(slow)],
+    ["pending", "The task is waiting or running", link(unstarted)],
+    ["failure", "The task could not be started (internal)", link(unstarted)],
+  ]);
+  expect(JSON.stringify(github.statuses)).not.toContain("MARK");
+});
+
 test("status を宣言していない task では、sha を命令に渡すだけで何も書かない。sha の無い run でも書かない", async () => {
   await setup({ MAX_CONTAINERS: "4" }, CHECK);
   const id = (await judge(SHA, "quiet")).run!.id;

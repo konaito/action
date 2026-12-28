@@ -4,7 +4,7 @@ import { runMeta } from "../../lib/meta";
 import { msg } from "../../lib/messages";
 import type { Run } from "../../lib/runs";
 import recorded from "../fixtures/t3-waiting.json";
-import { call, comments, HEAD, keys, logs, put, stored, t3, task, workspace, type Waiting } from "./world";
+import { call, comments, HEAD, keys, logs, open, put, stored, t3, task, workspace, type Waiting } from "./world";
 
 const now = Date.UTC(2026, 11, 16, 3);
 const clear = (key: string) => put(key, undefined);
@@ -165,6 +165,11 @@ test("決まった命令の run は、POST と GET で決めた形を返す。�
   const got = (await call("GET", `/api/runs/${id}`)).body.run;
   expect(Object.keys(got).sort()).toEqual([...keysOfRun, "commitStatus", "output"].sort());
   expect(got).toMatchObject({ state: "done", exitCode: 0, error: null, output: { tail: "sent 3 items\n", bytes: 13, truncated: false } });
+  const shown = await open(`/action/runs/${id}`);
+  expect([shown.status, shown.body.includes("sent 3 items"), shown.headers.get("cache-control"), shown.headers.get("x-frame-options")]).toEqual([200, true, "no-store", "DENY"]);
+  expect(shown.headers.get("content-security-policy")).toContain("default-src 'none'");
+  ended("r_notatask1");
+  for (const none of ["r_missing001", "r_notatask1", "x"]) expect((await open(`/action/runs/${none}`)).status).toBe(404);
   const listed = (await call("GET", "/api/runs?source=scheduler")).body.runs;
   expect(listed.map((r: { id: string }) => r.id)).toEqual([id]);
   expect(listed[0]).not.toHaveProperty("output");
