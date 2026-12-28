@@ -183,7 +183,7 @@ curl -X POST https://<host>/api/runs \
   -d '{"repo":"owner/name","task":"report","source":"scheduler"}'
 ```
 
-Access の2つのヘッダは、上の「呼び方」と同じく付ける。`task` は `issue`、`url`、`pr`、`text`、`new`、`model` と一緒に使えず、`unknown_field` で断る。命令は要求の本文では受けない。
+Access の2つのヘッダは、上の「呼び方」と同じく付ける。`task` は `issue`、`url`、`pr`、`text`、`new`、`model` と一緒に使えず、`unknown_field` で断る。命令は要求の本文では受けない。呼び手が渡せるのは、下の `input` だけである。
 
 ### `.action/tasks.json`
 
@@ -196,6 +196,11 @@ Access の2つのヘッダは、上の「呼び方」と同じく付ける。`ta
       "timeoutMinutes": 20,
       "env": ["REPORT_TOKEN"],
       "claude": false
+    },
+    "pr-check": {
+      "command": ["sh", "check.sh"],
+      "timeoutMinutes": 10,
+      "isolated": true
     }
   }
 }
@@ -209,6 +214,7 @@ Access の2つのヘッダは、上の「呼び方」と同じく付ける。`ta
 | `timeoutMinutes` | 整数 | 1以上、1件の上限（`limits.runMs`、既定30分）以下 |
 | `env` | 文字列の配列 | 省くと空。repo の環境変数のうち、この名前のものだけを渡す。名前は `^[A-Z_][A-Z0-9_]*$` で、repo の環境変数で断る名前（`PATH`、`GITHUB_TOKEN` など）は不可 |
 | `claude` | 真偽 | 省くと `false`。`true` の task だけに Claude の目印と `NODE_EXTRA_CA_CERTS` を渡す |
+| `isolated` | 真偽 | 省くと `false`。`true` の task は、GitHub に書けず、秘密を置かない専用のコンテナで走らせる（下の「隔離した task」）。`env` に名前を書いた task では使えない |
 
 - 知らないキーが1つでもあれば、そのファイルの全部の task を不可にする
 - `HOME` と `PATH` は常に渡す
@@ -224,6 +230,42 @@ Access の2つのヘッダは、上の「呼び方」と同じく付ける。`ta
 | `env` の名前 | 50個まで |
 | `env` に書けない名前 | repo の環境変数で断る名前（`PATH`、`HOME`、`GITHUB_TOKEN`、`GIT_*`、`GH_*`、`ANTHROPIC_*`、`CLAUDE*`、`ACTION_*` など。一覧は `lib/repo-env.ts`）。保存できない名前なので、needs-env にすると毎回同じ失敗になる。そこでファイルごと断る |
 
+### 1回だけ渡す `input`
+
+`POST /api/runs` に `input` を足すと、その run の命令に環境変数 `ACTION_TASK_INPUT` で渡す。PR の番号のように、呼ぶたびに変わる短い値に使う。
+
+```json
+{ "repo": "owner/name", "task": "pr-check", "input": "123" }
+```
+
+- 印字できる ASCII（`0x20`〜`0x7e`）の1〜256字だけを受ける。ほかは 400 `input_invalid` で断り、応答に値を入れない。`task` の無い run では 400 `unknown_field` になる
+- action は `input` を引数にもシェルにも入れない。値を決めるのは API トークンを持つ呼び手なので、命令の側で形を確かめてから使う。シェルでは `"$ACTION_TASK_INPUT"` のように必ず引用符で囲む
+- 値は run の記録と API の応答に入れない。`AGENT_CLOUD_SECRET` で包んで別の鍵（`runIn:<id>`）に置き、run が終わると消す。包みを読めなければ、命令を走らせずに failed（`task_input_missing`）にする
+- 出力に出た値は、`env` の値と同じく `[redacted]` に替える。4文字より短い値は伏せない。PR の番号のような短い値は出力にそのまま出るので、秘密を `input` で渡さない
+- 命令が値を URL に入れて外へ送ると、送った先の記録に残る。GitHub と Anthropic への要求は Worker を通るので、Cloudflare の呼び出しの記録にも URL が残りうる
+
+### 隔離した task
+
+`isolated` が `true` の task は、信用できないコード（PR の中身など）を走らせるためのものである。Worker の中継が、台の外で次のように絞る。台の中のコードからは外せない。作りは docs/03 の「隔離した台」にある。
+
+| 対象 | 隔離した task |
+| --- | --- |
+| その repo の clone と fetch | できる。`refs/pull/<番号>/merge` のような ref も取れる |
+| その repo への push、LFS の値付きの転送 | 403 |
+| GitHub の REST | 値を付けない。読みは公開の範囲だけになり、書き込みは 403 |
+| GitHub の GraphQL | 403 |
+| ほかの repo の clone と fetch | 値を付けない。公開の repo だけを読める |
+| Claude | `claude` が `true` のときだけ値を付ける |
+| 外部の MCP | 使えない |
+| repo の環境変数、`main` の Claude Code の設定の写し | 台に置かない |
+
+- `gh` は、ほとんどの操作に GraphQL を使うので動かない。submodule は、公開の repo だけを取れる
+- 台は1つの run だけに使う。run が終わるとすぐ止め、退避を残さない。残したいものは出力の末尾16KiBに出す
+- 外への通信は塞がない。clone した repo の中身は、命令が外へ送れる。`claude` が `true` なら、命令は Claude の利用枠も使える
+- `env` と一緒に書くと、ファイルごと 400 `task_invalid` で断る。隔離した台に秘密を置く書き方を、黙って無視しないためである
+
+`isolated` を知らない前の版の action は、このキーのある `tasks.json` をファイルごと断る。先に action を新しくしてから書く。
+
 ### 受けるときと返す値
 
 受けるとき、Worker が GitHub の API で既定のブランチの先頭の commit を読み、その commit の `.action/tasks.json` を検査する。読んだ commit を run に残し、コンテナではその commit を取り出して走らせる。受けた後に既定のブランチが進んでも、走らせる命令は変わらない。API トークンの許す repo の決まりは、ほかの run と同じに当てる。
@@ -234,7 +276,8 @@ Access の2つのヘッダは、上の「呼び方」と同じく付ける。`ta
 | 200 | 同じ Idempotency-Key の2回目 |
 | 400 `task_invalid` | `.action/tasks.json` が無い、JSON でない、上の決まりに合わない。`error` に理由を1つ入れる |
 | 400 `task_not_found` | その名前の task が無い。名前の形が違うときも同じ |
-| 409 `run_exists` | 同じ repo（大文字と小文字を区別しない）の同じ task の run が、`queued`、`starting`、`running` のどれか。動いている run を一緒に返す |
+| 409 `run_exists` | 同じ repo（大文字と小文字を区別しない）の同じ task で、`input` も同じ（両方とも無いときを含む）run が、`queued`、`starting`、`running` のどれか。動いている run を一緒に返す。`input` が違えば別の仕事として受ける |
+| 400 `input_invalid` | `input` の形が決まりに合わない |
 | 409 `repo_archived` | アーカイブされた repo |
 | 422 | その owner の GitHub のトークンが無い、GitHub で repo かファイルを読めない |
 | 429 | 月の上限、順番待ちが20件、台の枠を取れない。Claude の利用上限の間は `claude` が `true` の task だけを断り、`Retry-After` を付ける |
@@ -249,6 +292,7 @@ run の形は次のとおり。命令の中身は返さない。
     "kind": "task",
     "repo": "owner/name",
     "task": "report",
+    "isolated": false,
     "commit": "<40桁>",
     "source": "scheduler",
     "state": "failed",
@@ -272,6 +316,7 @@ run の形は次のとおり。命令の中身は返さない。
 | `timeout` | `task_timeout` | `timeoutMinutes` を過ぎた |
 | `needs-env` | `task_needs_env` | `env` の名前が repo の環境変数に無い。命令は走らせない |
 | `internal` | `task_spawn_failed` | 命令を始められなかった（`PATH` に無いなど） |
+| `internal` | `task_input_missing` | 保存した `input` を読めなかった。命令は走らせない |
 | `internal` | `task_too_large` | 命令と渡す値の合計が120KiBを超えた。命令は走らせない |
 | `internal` | `run_start_failed` | repo を開けなかった、命令を渡せなかった |
 | `stopped` | `task_lost` など | 命令の状態がコンテナから消えた、始めた後に台本の監督が止まった、台が止まった |
@@ -292,7 +337,7 @@ run の形は次のとおり。命令の中身は返さない。
 
 ### 渡す値と伏せ方
 
-- 命令に渡す環境変数は、`HOME`、イメージの `PATH`、`env` に書いた名前の repo の環境変数だけである。Worker が要る名前だけを開けて、exec の環境変数で渡す。repo の環境変数のファイルと SessionStart の hook は使わない
+- 命令に渡す環境変数は、`HOME`、イメージの `PATH`、`env` に書いた名前の repo の環境変数と、`input` があるときの `ACTION_TASK_INPUT` だけである。Worker が要る名前だけを開けて、exec の環境変数で渡す。repo の環境変数のファイルと SessionStart の hook は使わない
 - `claude` が `true` の task には、t3 と同じ Claude の目印（`lib/egress.ts` の `claudeLaunchEnv`）と、中継の CA を読ませる `NODE_EXTRA_CA_CERTS` を足す。Claude の値は渡さない。Claude Code の要求は Worker が受けて値を付ける（docs/03 の「コンテナの外に置く」）
 - 命令は repo のコードを動かすので、capability を全部外して流す（docs/03 の「Workerのコマンドからcapabilityを外す」）。同じコンテナの会話は、命令の環境変数を読める。渡すのは repo の環境変数で、会話はもとからそのファイルを読めるので、読める範囲は広がらない
 - 値は run の記録に入れない。出力は、`env` で渡した repo の環境変数の値と `lib/redact.ts` の形を `[redacted]` に替えてから、run と別の鍵（`runOut:<id>`）に置く。伏せるのは、台本が書くときと Worker が読むときの2回である
@@ -308,7 +353,7 @@ run の形は次のとおり。命令の中身は返さない。
 
 ### 危険
 
-`.action/tasks.json` は、repo の既定のブランチに書ける人が決める。API トークンを持つ人が走らせられるのは、既定のブランチに入った命令だけである。issue の run でも同じ repo で任意の命令を走らせられるので、範囲は広がらない見込みである。
+`.action/tasks.json` は、repo の既定のブランチに書ける人が決める。API トークンを持つ人が走らせられるのは、既定のブランチに入った命令だけである。`input` で命令は変えられないが、命令が `input` をどう使うかは repo の側が決める。issue の run でも同じ repo で任意の命令を走らせられるので、範囲は広がらない見込みである。
 
 ## API トークン
 

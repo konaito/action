@@ -150,7 +150,7 @@ test("決まった命令の run は、POST と GET で決めた形を返す。�
     expect(await call("POST", "/api/runs", body)).toMatchObject({ status: 400, body: { code } });
   const posted = await call("POST", "/api/runs", { repo: "octo/app", task: "report", source: "scheduler" });
   expect(posted.status).toBe(202);
-  const keysOfRun = ["commit", "createdAt", "endedAt", "error", "exitCode", "id", "kind", "repo", "source", "startedAt", "state", "task", "updatedAt", "waitUntil"];
+  const keysOfRun = ["commit", "createdAt", "endedAt", "error", "exitCode", "id", "isolated", "kind", "repo", "source", "startedAt", "state", "task", "updatedAt", "waitUntil"];
   expect(Object.keys(posted.body.run).sort()).toEqual(keysOfRun);
   expect(posted.body.run).toMatchObject({ kind: "task", repo: "octo/app", task: "report", commit: HEAD, source: "scheduler", state: "queued", exitCode: null, error: null, startedAt: null, endedAt: null });
   const id = posted.body.run.id as string;

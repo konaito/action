@@ -8,9 +8,35 @@ const report: TaskSpec = { command: ["uv", "run", "--frozen", "report.py"], cwd:
 const file = (tasks: unknown, extra: Record<string, unknown> = {}) => JSON.stringify({ tasks, ...extra });
 
 test("{repo, task} を受ける。source は今と同じく任意で、repo を省けばトークンの既定の repo を使う", () => {
-  expect(parseRunRequest({ repo: "octo/app", task: "report", source: "scheduler" }, null)).toEqual({ repo: "octo/app", task: "report", source: "scheduler", model: null });
-  expect(parseRunRequest({ task: "report" }, "octo/app")).toEqual({ repo: "octo/app", task: "report", source: null, model: null });
+  expect(parseRunRequest({ repo: "octo/app", task: "report", source: "scheduler" }, null)).toEqual({ repo: "octo/app", task: "report", input: null, source: "scheduler", model: null });
+  expect(parseRunRequest({ task: "report" }, "octo/app")).toEqual({ repo: "octo/app", task: "report", input: null, source: null, model: null });
   expect(codeOf((parseRunRequest({ task: "report" }, null) as { error: never }).error)).toBe("repo_required");
+});
+
+test("input は印字できる ASCII の1〜256字だけを受ける。断る応答に値を入れない。task の無い run では断る", () => {
+  for (const input of ["x", " ", "$(id) `id` '\"\\", "~".repeat(256)]) expect(parseRunRequest({ repo: "octo/app", task: "report", input }, null)).toMatchObject({ input });
+  for (const input of ["", "MARK\n", "MARK\u0000", "MARK\u007f", "MARKあ", "M".repeat(257), 1, null, ["MARK"], { MARK: 1 }]) {
+    const r = parseRunRequest({ repo: "octo/app", task: "report", input }, null);
+    expect("error" in r && codeOf(r.error)).toBe("input_invalid");
+    expect(JSON.stringify(r)).not.toContain("MARK");
+  }
+  for (const b of [{ issue: 1 }, { pr: 2 }]) {
+    const r = parseRunRequest({ repo: "octo/app", ...b, input: "MARK" }, null);
+    expect("error" in r && codeOf(r.error)).toBe("unknown_field");
+    expect(JSON.stringify(r)).not.toContain("MARK");
+  }
+});
+
+test("isolated は真偽値だけを受け、env と一緒には使えない。書かない task の形は変わらない", () => {
+  const plain = { command: ["make"], timeoutMinutes: 1 };
+  expect(parseTasksFile(file({ a: { ...plain, isolated: true, claude: true }, b: { ...plain, isolated: false }, c: { ...plain, isolated: true, env: [] } }), 30)).toEqual({
+    tasks: {
+      a: { command: ["make"], cwd: ".", timeoutMinutes: 1, env: [], claude: true, isolated: true },
+      b: { command: ["make"], cwd: ".", timeoutMinutes: 1, env: [], claude: false },
+      c: { command: ["make"], cwd: ".", timeoutMinutes: 1, env: [], claude: false, isolated: true },
+    },
+  });
+  for (const t of [{ ...plain, isolated: "yes" }, { ...plain, isolated: null }, { ...plain, isolated: true, env: ["REPORT_TOKEN"] }]) expect("error" in parseTasksFile(file({ t }), 30)).toBe(true);
 });
 
 test("task は issue、url、pr、text、new、model と一緒に使えず、unknown_field で断る", () => {
@@ -82,10 +108,17 @@ const taskRun = (p: Partial<Run> = {}): Run => ({
 
 test("API が返す task の run は、取り決めの鍵だけを出す。命令の中身、トークンの id、冪等の鍵は出さない", () => {
   const shown = publicRun(taskRun(), "https://action.example.com", "ja");
-  expect(Object.keys(shown).sort()).toEqual(["commit", "createdAt", "endedAt", "error", "exitCode", "id", "kind", "repo", "source", "startedAt", "state", "task", "updatedAt", "waitUntil"].sort());
+  expect(Object.keys(shown).sort()).toEqual(["commit", "createdAt", "endedAt", "error", "exitCode", "id", "isolated", "kind", "repo", "source", "startedAt", "state", "task", "updatedAt", "waitUntil"].sort());
   expect(shown).toMatchObject({ kind: "task", task: "report", exitCode: 1, waitUntil: null, error: { kind: "exit", message: "終了コード 1 で終わりました", code: "task_exit" } });
   expect(publicRun(taskRun({ state: "done", exitCode: 0, error: undefined }), null, "en")).toMatchObject({ state: "done", exitCode: 0, error: null });
   expect(publicRun(taskRun({ state: "queued", startedAt: undefined, endedAt: undefined, exitCode: undefined, error: undefined }), null, "en")).toMatchObject({ startedAt: null, endedAt: null, exitCode: null, error: null });
+});
+
+test("API は isolated だけを出し、input があったことも値も出さない", () => {
+  expect(publicRun(taskRun(), null, "en")).toMatchObject({ isolated: false });
+  const shown = publicRun(taskRun({ spec: { ...report, env: [], isolated: true }, hasInput: true }), null, "en");
+  expect(shown).toMatchObject({ isolated: true });
+  expect(JSON.stringify(shown)).not.toContain("nput");
 });
 
 test("出力は lib/redact の形と渡した値を伏せてから、末尾16KiBに切る。境目をまたいだ値の後ろ半分も残さない", () => {

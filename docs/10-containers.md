@@ -132,7 +132,7 @@ runに使う台は、最大で`limits.containers − 1`台である（`lib/limit
 1. 台帳がrunを並べ、枠が空いていれば台を起こして、runを`starting`にする（`durable-objects/workspace.ts`の`dispatchRuns`）。runの台を起こすのは、この1か所だけである
 2. 台は起動し終えると、すぐ次のalarmでrepoをcloneし、スレッドを起こす
 3. 台は1分ごとの見回りでスレッドを読み、状態を台帳へ送る。台帳が次の手（送る、止める、終える）を決めて返し、台が実行する
-4. runが終わり、ターンも無ければ、台は`apiIdleMinutes`（既定3分）で保存して止まる
+4. runが終わり、ターンも無ければ、台は`apiIdleMinutes`（既定3分）で保存して止まる。隔離したrunの台（idが`iso-`で始まる。docs/03の「隔離した台」）は、runが終わるとすぐ止まり、保存しない
 
 コンテナを触りながらrunを進める部分は`lib/run-driver.ts`にあり、`main`と台の両方が使う。runの記録、GitHub、Claudeの利用上限、次の手の判断は台帳にだけある。台帳は、呼んだ台のrunだけを扱う。
 

@@ -56,7 +56,7 @@ import {
 } from "../lib/history";
 import { claudeLaunchEnv, githubPlaceholder, type EgressFrom, type EgressSecrets } from "../lib/egress";
 import { EGRESS_CA } from "../lib/egress-intercept";
-import { Fleet, unitName, usedBy, type Environments } from "../lib/fleet";
+import { Fleet, isIsolatedUnit, isolatedUnitId, unitName, usedBy, type Environments } from "../lib/fleet";
 import { defaultOf, findToken, putToken, removeToken, tokenFor, type StoredToken } from "../lib/github-tokens";
 import { tasksFileOrLegacy } from "../lib/legacy-names";
 import { applyT3Defaults, Lifecycle, type Env, type LedgerKey, type Phase, type Result, type Session, type Unit } from "../lib/lifecycle";
@@ -191,6 +191,10 @@ const ENTRY_AFTER_MS = 30 * 60_000;
 /** run の記録を残す数。古いものから消す */
 const KEEP_RUNS = 500;
 /** 台の repo（#65）。台が無くなっても消さない。前の版はこのキーを読まない */
+/** 隔離した台の repo と、Claude の値を付けるか（#135）。前の版が repo の範囲として読まないよう、unitRepo と分ける */
+type IsolatedUnit = { repo: string; claude: boolean };
+const isolatedKey = (id: string) => `isoUnit:${id}`;
+const ISOLATED_MCP_CLOSED = "action app: external MCP servers are closed while an isolated task is running in this container.";
 const unitRepoKey = (id: string) => `unitRepo:${id}`;
 /** main が止まっている間に、run の台と順番待ちを見る間隔。待つのは QUEUE_MS まで、動くのは1件の上限に OVERDUE_MS を足した時間までなので、止まらない alarm にはならない */
 const WATCH_MS = 5 * 60_000;
@@ -213,10 +217,14 @@ const STOPPED: Record<StopReason, Code> = {
   lost: "stopped_lost",
   "boot-failed": "stopped_boot_failed",
   "env-conflict": "stopped_env_conflict",
+  "run-ended": "stopped_run_ended",
 };
 const isIssueRun = (r: Run) => (r.kind ?? "issue") === "issue";
 /** 決まった命令の run が、命令の時間の上限を過ぎても終わりを読めないときに待つ分。台本が止めた後の見回り1回分 */
 const TASK_GRACE_MS = 2 * 60_000;
+/** 決まった命令の run の input を包んだもの。run が終わると消す */
+const inputKey = (id: string) => `runIn:${id}`;
+const TASK_INPUT = "ACTION_TASK_INPUT";
 const outputKey = (id: string) => `runOut:${id}`;
 /** ACTION_TASK は1つの環境変数で渡す。Linux は1つの環境変数を128KiB未満に限る（手元の Docker で 131072 バイトの exec が argument list too long で落ちた） */
 const TASK_LAUNCH_BYTES = 120 * 1024;
@@ -331,26 +339,39 @@ class WorkspaceObject extends DurableObject<Env> {
     if (!LEDGER_KEYS.includes(key)) throw new Error(`not a ledger key: ${key}`);
     await this.fleet.known(id);
     if (isSettingsUnit(id) && (key === "claudeConfig" || key === "t3Providers")) return undefined;
+    if (isIsolatedUnit(id) && (key === "claudeConfig" || key === "t3Providers" || key === "apiKey")) return undefined;
     return this.kv.get(key);
   }
   async unitPayload(id: string, what: Pushed): Promise<Payload> {
     await this.ledgerOnly();
     await this.fleet.known(id);
     if (isSettingsUnit(id)) return settingsPayload(what);
+    if (isIsolatedUnit(id)) return this.isolatedPayload(id, what);
     if (what === "github") return this.githubPayload();
     if (what === "mcp") return { what, names: await this.mcp.names() };
     const repos: { repo: string; vars: Record<string, string> }[] = [];
     for (const e of await this.allEnvs()) if (Object.keys(e.vars).length) repos.push({ repo: e.repo, vars: await this.plainEnv(e) });
     return { what: "env", repos, clear: true, strict: false };
   }
-  /** 動いている台に置き直す。設定の台の中身は起動のときに決まり、台帳の値を変えても変わらない（docs/11） */
+  /** 隔離した台には、clone に使う目印を1本だけ置く。外部の MCP、repo の環境変数、ほかの owner の目印は置かない */
+  private async isolatedPayload(id: string, what: Pushed): Promise<Payload> {
+    if (what === "mcp") return { what, names: [] };
+    if (what === "env") return { what, repos: [], clear: true, strict: false };
+    const u = await this.kv.get<IsolatedUnit>(isolatedKey(id));
+    const t = u && tokenFor(await this.tokens(), u.repo);
+    return { what, github: { default: t?.owner ?? null, tokens: t ? [{ owner: t.owner, token: githubPlaceholder(t.owner), ...commitIdentity(t.user) }] : [] } };
+  }
+  /** 動いている台に置き直す。設定の台と隔離した台の中身は起動のときに決まり、台帳の値を変えても変わらない（docs/11） */
   private toUnits(payload: () => Promise<Payload>) {
     let shared: Promise<Payload> | undefined;
-    return this.fleet.push(async (id) => (isSettingsUnit(id) ? null : (shared ??= payload())));
+    return this.fleet.push(async (id) => (isSettingsUnit(id) || isIsolatedUnit(id) ? null : (shared ??= payload())));
   }
   async unitBeat(id: string, session: string) {
     await this.ledgerOnly();
-    return this.fleet.beat(id, session);
+    const b = await this.fleet.beat(id, session);
+    // endRun の止める指示が途中で切れても、終わった run の台を残さない
+    if (!b.stop && isIsolatedUnit(id) && !(await this.activeRuns()).some((r) => r.container === id)) return { ...b, stop: "run-ended" as const };
+    return b;
   }
   async unitReady(id: string, session: string, environment: string | null) {
     await this.ledgerOnly();
@@ -514,6 +535,7 @@ class WorkspaceObject extends DurableObject<Env> {
    * 数え方は main と同じ。上限に当たれば起こさず理由を返す
    */
   private async openUnit(id: string): Promise<Result> {
+    if (isIsolatedUnit(id)) return { ok: false, error: msg("environment_not_found") };
     const r = await this.fleet.start(id, false);
     if (r.ok) await this.unit(id).unitOpen();
     return r;
@@ -597,18 +619,29 @@ class WorkspaceObject extends DurableObject<Env> {
 
   /**
    * コンテナからの GitHub と Anthropic への要求に付ける値。Worker の中継（lib/egress.ts）だけが呼ぶ。コンテナには渡さない。
-   * main と id の読めない要求には全部のトークンを返す。main 以外の台には、その台の repo に使う1本と範囲を返す（#65）
+   * main と id の読めない要求には全部のトークンを返す。main 以外の台には、その台の repo に使う1本と範囲を返す（#65）。
+   * 隔離した台には、run が動いている間だけ返す。隔離した台が動いている間は、id の読めない要求がその台のものかもしれないので、何も返さない（#135）
    */
   async egressSecrets(from: EgressFrom): Promise<EgressSecrets> {
     const list = await this.tokens();
     const key = await this.kv.get<StoredKey>("apiKey");
     const kind = key?.kind ?? "api-key";
     const claude = key ? { kind, value: await open(key.box, this.env.AGENT_CLOUD_SECRET, CLAUDE_PURPOSE[kind]) } : null;
+    if (from.container === null && (await this.isolatedUp())) return { claude: null, github: [] };
+    if (isIsolatedUnit(from.container)) {
+      const u = await this.kv.get<IsolatedUnit>(isolatedKey(from.container!));
+      const own = u && tokenFor(list, u.repo);
+      return { claude: u?.claude ? claude : null, github: own ? [{ owner: own.owner, token: await this.unseal(own) }] : [], scope: { repo: u?.repo ?? null, isolated: true } };
+    }
     if (from.container === null || from.container === MAIN_CONTAINER)
       return { claude, github: await Promise.all(list.map(async (t) => ({ owner: t.owner, token: await this.unseal(t) }))) };
     const repo = await this.unitRepo(from.container);
     const t = repo ? tokenFor(list, repo) : undefined;
     return { claude, github: t ? [{ owner: t.owner, token: await this.unseal(t) }] : [], scope: { repo } };
+  }
+
+  private async isolatedUp() {
+    return Object.keys(await this.fleet.units()).some(isIsolatedUnit);
   }
 
   /**
@@ -724,7 +757,8 @@ class WorkspaceObject extends DurableObject<Env> {
     return r;
   }
   /** コンテナからの要求の中継（lib/mcp-gateway.ts）だけが呼ぶ */
-  mcpOpen(name: string, tool: string | null, from: EgressFrom) {
+  async mcpOpen(name: string, tool: string | null, from: EgressFrom): ReturnType<McpRegistry["mcpOpen"]> {
+    if (isIsolatedUnit(from.container) || (from.container === null && (await this.isolatedUp()))) return { ok: false, reason: ISOLATED_MCP_CLOSED };
     return this.mcp.mcpOpen(name, tool, from);
   }
   mcpRenew(name: string, rev: string) {
@@ -1732,19 +1766,32 @@ class WorkspaceObject extends DurableObject<Env> {
       const held = await this.claudeHeld();
       if (held) return held;
     }
-    // ここから先は保存だけで、外へ出ない。待っている間に届いた同じ要求は、ここで見つかる
-    const twice = await again();
-    if (twice) return twice;
-    const dup = (await this.activeRuns()).find((r) => r.kind === "task" && r.repo.toLowerCase() === repo.name.toLowerCase() && r.task === req.task);
+    // デプロイの直後は、input を知らない前の版の Worker からも呼ばれる
+    const given = req.input ?? null;
+    const input = given === null ? null : await seal(given, this.env.AGENT_CLOUD_SECRET, "task-input");
+    // 包みを開ける間は、ほかの要求が割り込める。まだ開けていない run が増えていたら開けてから見直し、最後の回は保存だけで外へ出ない
+    const inputs = new Map<string, string | null>();
+    let dup: Run | undefined;
+    for (;;) {
+      const twice = await again();
+      if (twice) return twice;
+      const same = (await this.activeRuns()).filter((r) => r.kind === "task" && r.repo.toLowerCase() === repo.name.toLowerCase() && r.task === req.task);
+      const unread = same.filter((r) => !inputs.has(r.id));
+      dup = same.find((r) => inputs.get(r.id) === given);
+      if (dup || !unread.length) break;
+      for (const r of unread) inputs.set(r.id, await this.taskInput(r));
+    }
     if (dup) return { status: 409, run: dup, error: msg("run_exists", { target: msg("run_target_task", { repo: dup.repo, task: req.task }), run: dup.id }) };
     const now = Date.now();
     const id = newRunId(now);
     return this.enqueue(
       {
         id, repo: repo.name, issue: 0, title: req.task, source: req.source, model: null, state: "queued", createdAt: now, updatedAt: now, branch: "", base: repo.defaultBranch,
-        turns: 0, answered: 0, nudged: 0, retries: 0, tokenId, kind: "task", task: req.task, commit, spec, container: containerIdOf(id),
+        turns: 0, answered: 0, nudged: 0, retries: 0, tokenId, kind: "task", task: req.task, commit, spec, container: spec.isolated ? isolatedUnitId(id) : containerIdOf(id),
+        ...(input ? { hasInput: true as const } : {}),
       },
       idemKey,
+      input,
     );
   }
 
@@ -1781,13 +1828,16 @@ class WorkspaceObject extends DurableObject<Env> {
   }
 
   /** 並べて、動かす台が止まっていれば起こす。台の枠が空いていなければ、並べたまま待つ（docs/10） */
-  private async enqueue(run: Run, idemKey: string | null): Promise<CreateRunResult> {
+  private async enqueue(run: Run, idemKey: string | null, input: string | null = null): Promise<CreateRunResult> {
     const l = await this.limits();
     const active = await this.activeRuns();
     if (active.filter((r) => r.state === "queued").length >= l.queuedRuns) return { status: 429, error: msg("queue_full", { count: l.queuedRuns }) };
     if (idemKey) run.idempotencyKey = idemKey;
     if (isSettingsUnit(run.container)) throw new Error("runs never go to the settings container");
+    if (isIsolatedUnit(run.container) !== (run.spec?.isolated === true)) throw new Error("only an isolated run goes to an isolated container");
+    if (isIsolatedUnit(run.container)) await this.kv.put(isolatedKey(run.container!), { repo: run.repo, claude: run.spec!.claude } satisfies IsolatedUnit);
     if (run.container === containerIdOf(run.id)) await this.bindUnitRepo(run.container, run.repo);
+    if (input) await this.kv.put(inputKey(run.id), input);
     await this.putRun(run);
     if (idemKey) await this.kv.put(idemKey, run.id);
     await this.kv.put("runActive", [...((await this.kv.get<string[]>("runActive")) ?? []), run.id]);
@@ -1924,8 +1974,15 @@ class WorkspaceObject extends DurableObject<Env> {
   private async forgetRun(id: string) {
     const r = await this.getRun(id);
     if (r?.idempotencyKey) await this.kv.delete(r.idempotencyKey);
+    if (r?.kind === "task") await this.dropTaskKeys(r);
     if (r?.kind === "task") await this.kv.delete(outputKey(id));
     await this.kv.delete(`run:${id}`);
+  }
+
+  /** 終わった run の input と、隔離した台に値を付けるための控えを消す */
+  private async dropTaskKeys(r: Run) {
+    if (r.hasInput) await this.kv.delete(inputKey(r.id));
+    if (r.container && isIsolatedUnit(r.container)) await this.kv.delete(isolatedKey(r.container));
   }
 
   /** 続きが届いたスレッドの、前の run に残した質問を消す。終わった run は putRun が書かないので直接置く */
@@ -2019,8 +2076,10 @@ class WorkspaceObject extends DurableObject<Env> {
     const now = Date.now();
     Object.assign(r, { state, endedAt: now }, error ? { error } : {});
     delete r.waitUntil;
+    await this.dropTaskKeys(r);
     const wrote = await this.putRun(r);
     await this.kv.put("runActive", ((await this.kv.get<string[]>("runActive")) ?? []).filter((x) => x !== r.id));
+    if (r.container && isIsolatedUnit(r.container) && r.container in (await this.fleet.units())) this.ctx.waitUntil(this.fleet.stop(r.container, "run-ended"));
     if (!wrote) return;
     await this.linkSession(r).catch((e) => console.error(`history: ${message(e)}`));
     // 歯止めのファイルは消さない。終わった後に人や API がそのスレッドで続きを頼んでも、run のスレッドとして扱うため
@@ -2316,6 +2375,10 @@ class WorkspaceObject extends DurableObject<Env> {
       return null;
     }
     const env = await this.taskValues(r, e);
+    if (r.hasInput && env[TASK_INPUT] === undefined) {
+      await this.endRun(r, "failed", { kind: "internal", message: msg("task_input_missing") });
+      return null;
+    }
     const redact = Object.keys(env);
     if (spec.claude) {
       const key = await this.kv.get<StoredKey>("apiKey");
@@ -2328,11 +2391,18 @@ class WorkspaceObject extends DurableObject<Env> {
     }
     return { run: r, text: "", model: "", task };
   }
-  /** tasks.json の env の名前の、repo の環境変数の値（平文） */
+  /** 開けられなければ null。値も失敗の中身も出さない */
+  private async taskInput(r: Run): Promise<string | null> {
+    const box = r.hasInput ? await this.kv.get<string>(inputKey(r.id)) : undefined;
+    return box ? open(box, this.env.AGENT_CLOUD_SECRET, "task-input").catch(() => null) : null;
+  }
+  /** 命令に渡し、出力から伏せる値（平文）。tasks.json の env の名前の repo の環境変数と、呼び手の input */
   private async taskValues(r: Run, e?: RepoEnv): Promise<Record<string, string>> {
     const env = e ?? (await this.loadEnv(r.repo));
     const out: Record<string, string> = {};
     for (const n of r.spec?.env ?? []) if (env.vars[n]) out[n] = await open(env.vars[n].box, this.env.AGENT_CLOUD_SECRET, "repo-env");
+    const input = await this.taskInput(r);
+    if (input !== null) out[TASK_INPUT] = input;
     return out;
   }
 

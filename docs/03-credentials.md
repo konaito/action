@@ -164,7 +164,7 @@ GitHubのトークンとClaudeの鍵の値は、コンテナに入れない。�
 
 ### 台のrepoに絞る
 
-`main`以外の台（runの台、人が開いた台、会話の台）からGitHubへ出る要求は、Workerが値を付ける範囲をその台のrepoに絞る（#65）。作りは`lib/egress-scope.ts`にある。`main`と、idの読めない要求は今までどおりである。`main`にある会話への続きのrunは`main`で動くので、絞られない。
+`main`以外の台（runの台、人が開いた台、会話の台）からGitHubへ出る要求は、Workerが値を付ける範囲をその台のrepoに絞る（#65）。作りは`lib/egress-scope.ts`にある。`main`と、idの読めない要求は今までどおりである。隔離したrunの台は、次の節の決まりに従う。`main`にある会話への続きのrunは`main`で動くので、絞られない。
 
 - 付けるトークンは、その台のrepoに使う1本だけである。選び方は`tokenFor`と同じで、ownerのトークンが無ければownerを決めないものを使う。目印がどのownerを名指ししていても、この1本を使う
 - 照合するのは、目印の付いた要求だけである。目印の無い要求は今のまま通す
@@ -206,6 +206,30 @@ mutationを確かめるたびに、WorkerからGitHubへの要求が1回増え�
 **前の版に戻したとき。** `unitRepo:<id>`のキーが台帳に残る。前の版は読まないので、台にも全部のトークンが付く前の動きに戻る。消えるものは無い。もう一度この版にすると、残ったキーをそのまま使う。
 
 **持ち主の操作で閉じられるもの。** GraphQLの読みまで閉じるには、GitHubの側でトークンを絞る。ownerごとにfine-grainedのトークンを作ってrepoを選ぶと、台にはそのownerのトークンだけが付き、GitHubがそのrepoまでに絞る。repoごとに絞った値を発行するには、GitHub Appのインストールトークンが要る。Appを作って入れる操作が持ち主に要るので、actionでは扱っていない。
+
+### 隔離した台
+
+`tasks.json`で`isolated`を`true`にしたrun（docs/04の「隔離したtask」）は、専用の台で動く（#135）。PRの中身のような信用できないコードを走らせるので、「台のrepoに絞る」よりも狭くする。
+
+隔離しているかどうかは、台のidの頭（`iso-`、`lib/fleet.ts`の`isIsolatedUnit`）だけで決める。idはSandboxのDurable Objectがpropsに付け、台の中のコードは変えられない。中継は、台帳が範囲を返し間違えても、このidの台からの書き込みに値を付けない。
+
+| 要求 | 扱い |
+| --- | --- |
+| そのrepoの`GET …/info/refs?service=git-upload-pack`と`POST …/git-upload-pack` | 値を付ける。クエリは完全一致で見る |
+| ほかの読み（RESTの`GET`、ほかのrepoのclone） | 目印を消して送る |
+| push、LFS、RESTの書き込み、`uploads.github.com`、GraphQL（queryを含む） | 403で断る |
+| Anthropic | `claude`が`true`のtaskだけ、「Claudeの値を付ける道」の範囲で付ける |
+| 外部のMCP | サーバをrunに許していても断る |
+
+- 台帳は、runを並べるときに`isoUnit:<台のid>`へrepoと`claude`の値を書き、runが終わると消す。記録が無い台には、cloneの値もClaudeの値も付けない
+- 台には、repoの環境変数、外部のMCPの名前、`main`の`~/.claude`の写し、ほかのownerの目印を置かない。動いている間に画面で値を変えても配らない
+- 台の中の記録（会話の一覧、足りない環境変数の知らせ、environmentId、repoを始める頼み）は受けない。environmentIdを受けると、`main`の会話の写しを上書きできるためである
+- 台は1つのrunだけに使い、終わるとすぐ止める。退避は残さず、人が開くこともできない
+- 隔離した台が動いている間は、idの読めない要求に、GitHubの値もClaudeの値も付けない。外部のMCPも断る。その要求が隔離した台から来たかを見分けられないためである
+- 中継の記録（`egress narrowed:`）には、道とmutationの名前を出さない。runの`input`が入りうるためである
+- **前の版に戻したとき。** 前の版は`isoUnit:`を読まず、`iso-`の台のrepoを決められない。GitHubの値は付かず、cloneもできなくなる。Claudeの値は付く
+
+残る弱点は次のとおりである。コンテナから外への通信は塞いでいないので、cloneしたrepoの中身は外へ送れる。`claude`が`true`なら、台の中のどのコードもClaudeの利用枠を使える。
 
 ### Claudeの値を付ける道
 

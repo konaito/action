@@ -85,6 +85,8 @@ export type Run = {
   task?: string;
   commit?: string;
   spec?: TaskSpec;
+  /** 呼び手が input を渡したか。値は記録に入れず、包んで別の鍵に置く（durable-objects/workspace.ts の inputKey） */
+  hasInput?: true;
   exitCode?: number | null;
 };
 
@@ -106,7 +108,7 @@ export type RunRequest =
   | { repo: string; issue: number; pr?: undefined; task?: undefined; source: string | null; model: string | null }
   | { repo: string; issue?: undefined; pr: number; task?: undefined; text: string | null; new: boolean; source: string | null; model: string | null }
   | TaskRequest;
-export type TaskRequest = { repo: string; issue?: undefined; pr?: undefined; task: string; source: string | null; model: null };
+export type TaskRequest = { repo: string; issue?: undefined; pr?: undefined; task: string; input: string | null; source: string | null; model: null };
 
 const intOf = (v: unknown) => (typeof v === "number" ? v : typeof v === "string" && /^\d+$/.test(v) ? Number(v) : null);
 const okNumber = (n: number | null): n is number => n !== null && Number.isInteger(n) && n >= 1 && n <= 1e9;
@@ -162,23 +164,26 @@ export function parseRunRequest(body: unknown, defaultRepo: string | null): RunR
 export const TASKS_FILE = ".action/tasks.json";
 const TASK_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const TASK_ENV = /^[A-Z_][A-Z0-9_]*$/;
-const TASK_KEYS = ["command", "cwd", "timeoutMinutes", "env", "claude"];
+/** 命令には ACTION_TASK_INPUT で渡す。改行と制御文字は受けない */
+const INPUT = /^[\x20-\x7e]{1,256}$/;
+const TASK_KEYS = ["command", "cwd", "timeoutMinutes", "env", "claude", "isolated"];
 const TASKS_FILE_BYTES = 64 * 1024;
 const MAX_TASKS = 50;
 const MAX_ARGS = 32;
 const MAX_ARG_CHARS = 4_096;
 const MAX_TASK_ENV = 50;
 /** 命令に常に渡す HOME と PATH のほかに渡す、tasks.json の1件 */
-export type TaskSpec = { command: string[]; cwd: string; timeoutMinutes: number; env: string[]; claude: boolean };
+export type TaskSpec = { command: string[]; cwd: string; timeoutMinutes: number; env: string[]; claude: boolean; isolated?: true };
 
 /** task は issue、url、pr、text、new、model と一緒に使えない。名前の形が違えば、その名前の task は無いので task_not_found にする */
 function parseTaskRequest(b: Record<string, unknown>, defaultRepo: string | null): TaskRequest | { error: Msg } {
-  for (const k of Object.keys(b)) if (!["repo", "task", "source"].includes(k)) return { error: msg("unknown_field", { name: k }) };
+  for (const k of Object.keys(b)) if (!["repo", "task", "input", "source"].includes(k)) return { error: msg("unknown_field", { name: k }) };
   const repo = b.repo === undefined ? defaultRepo : parseRepo(b.repo);
   if (!repo) return { error: msg(b.repo === undefined ? "repo_required" : "repo_invalid") };
   if (typeof b.task !== "string" || !TASK_NAME.test(b.task)) return { error: msg("task_not_found", { repo, file: TASKS_FILE, task: String(b.task).slice(0, 40) }) };
   if (b.source !== undefined && (typeof b.source !== "string" || !SOURCE.test(b.source))) return { error: msg("source_invalid") };
-  return { repo, task: b.task, source: (b.source as string | undefined) ?? null, model: null };
+  if (b.input !== undefined && (typeof b.input !== "string" || !INPUT.test(b.input))) return { error: msg("input_invalid") };
+  return { repo, task: b.task, input: (b.input as string | undefined) ?? null, source: (b.source as string | undefined) ?? null, model: null };
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -203,7 +208,9 @@ function parseTask(name: string, t: unknown, maxMinutes: number): TaskSpec | str
     if (checkName(n)) return `env of ${name} cannot use the reserved name ${n}`;
   }
   if (t.claude !== undefined && typeof t.claude !== "boolean") return `claude of ${name} must be true or false`;
-  return { command: c as string[], cwd, timeoutMinutes: minutes, env: [...new Set(env as string[])], claude: t.claude === true };
+  if (t.isolated !== undefined && typeof t.isolated !== "boolean") return `isolated of ${name} must be true or false`;
+  if (t.isolated && env.length) return `env of ${name} cannot be used with isolated, because an isolated container gets no repository environment variables`;
+  return { command: c as string[], cwd, timeoutMinutes: minutes, env: [...new Set(env as string[])], claude: t.claude === true, ...(t.isolated ? { isolated: true as const } : {}) };
 }
 
 /** .action/tasks.json を読む。決まりに合わなければ、ファイルの全部の task を不可にし、理由を1つ返す。maxMinutes は1件の時間の上限 */
@@ -612,7 +619,7 @@ export function publicRun(r: Run, origin: string | null, lang: Lang) {
 function publicTaskRun(r: Run, lang: Lang) {
   const error = r.error ? { kind: r.error.kind, message: render(r.error.message, lang), code: typeof r.error.message === "string" ? null : r.error.message.code } : null;
   return {
-    id: r.id, kind: "task" as const, repo: r.repo, task: r.task ?? null, commit: r.commit ?? null, source: r.source, state: r.state, exitCode: r.exitCode ?? null,
+    id: r.id, kind: "task" as const, repo: r.repo, task: r.task ?? null, isolated: r.spec?.isolated === true, commit: r.commit ?? null, source: r.source, state: r.state, exitCode: r.exitCode ?? null,
     createdAt: r.createdAt, updatedAt: r.updatedAt, startedAt: r.startedAt ?? null, endedAt: r.endedAt ?? null, waitUntil: r.waitUntil ?? null, error,
   };
 }
