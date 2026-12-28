@@ -243,6 +243,8 @@ Claudeを使わずに命令を走らせるときは、代わりに`{"repo":"owne
 
 PRの中身のような信用できないコードを走らせるtaskには、`"isolated": true`を書きます。専用のコンテナで動き、できるGitHubの操作はそのrepoのcloneとfetchだけになります。push、APIの書き込み、GraphQLはWorkerが断ります。repoの環境変数と外部のMCPも使えません。Claudeを使えるのは、`"claude": true`も書いたときだけです。外への通信は塞がないので、repoの中身は外へ送れます。
 
+結果をcommitに出すには、taskに`"status": true`を書き、`sha`（commitの40桁のid）を足して送ります。actionがそのcommitに、`action/<taskの名前>`という名前のcommit statusを書きます。fine-grained tokenを使うときは、Commit statusesの読み書きも要ります。
+
 runは、会話ごとに専用のコンテナで動きます。1台は画面のために空けておくので、同時に動くrunのコンテナは`limits.containers`より1つ少ない数までです。既定の2なら1台です。前の版で画面のコンテナで始めたセッションの続きは、画面のコンテナで動きます。空きが無ければ、空くまで待ちます。専用のコンテナのセッションは、`/action`の履歴から開けます。止まっていれば、開くときにそのコンテナを起こします。台数の上限に当たると起こさず、理由を出します。人が開いたコンテナは、画面の会話と同じく、しばらく使わないと止まります。続きはAPIでも頼めます。画面の会話の中で足したClaude Codeの設定、skill、pluginは、専用のコンテナにも写ります。会話の記録、ログイン、`settings.json`の`env`は写りません（[docs/03-credentials.md](docs/03-credentials.md)）。費用は動いている台数だけかかります。月の時間の上限（`limits.monthlyHours`）は、全部のコンテナの合計に掛かります。
 
 | 設定 | 既定 | 意味 |
