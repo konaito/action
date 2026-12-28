@@ -244,6 +244,7 @@ Access の2つのヘッダは、上の「呼び方」と同じく付ける。`ta
 - action は `input` を引数にもシェルにも入れない。値を決めるのは API トークンを持つ呼び手なので、命令の側で形を確かめてから使う。シェルでは `"$ACTION_TASK_INPUT"` のように必ず引用符で囲む
 - 値は run の記録と API の応答に入れない。`AGENT_CLOUD_SECRET` で包んで別の鍵（`runIn:<id>`）に置き、run が終わると消す。包みを読めなければ、命令を走らせずに failed（`task_input_missing`）にする
 - 出力に出た値は、`env` の値と同じく `[redacted]` に替える。4文字より短い値は伏せない。PR の番号のような短い値は出力にそのまま出るので、秘密を `input` で渡さない
+- action は値を Workers Logs に書かない。ただし、命令が `input` を URL に入れて HTTPS の要求を送ると、Cloudflare が残す要求の記録に、その URL が載る
 - 命令が値を URL に入れて外へ送ると、送った先の記録に残る。GitHub と Anthropic への要求は Worker を通るので、Cloudflare の呼び出しの記録にも URL が残りうる
 
 ### 隔離した task
