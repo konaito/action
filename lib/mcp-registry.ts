@@ -4,7 +4,7 @@ import { open, seal } from "./crypto";
 import type { EgressFrom } from "./egress";
 import { discoverTools } from "./mcp-discover";
 import type { GatewayStore } from "./mcp-gateway";
-import { CALLS_PER_MINUTE, KEEP_CALLS, MAX_SERVERS, mergeTools, publicServer, refuseMcp, runsFor, type ActiveRun, type McpCall, type McpGrant, type McpServer, type McpTool, type OAuthServer, type PublicServer, type TokenServer } from "./mcp-servers";
+import { CALLS_PER_MINUTE, isOwnHost, KEEP_CALLS, MAX_SERVERS, mergeTools, publicServer, refuseMcp, runsFor, type ActiveRun, type McpCall, type McpGrant, type McpServer, type McpTool, type OAuthServer, type PublicServer, type TokenServer } from "./mcp-servers";
 import { EXTERNAL_MCP_CLOSED, isSettingsUnit } from "./settings-chat";
 import { McpSignIn, serverKey as keyOf, type Callback } from "./mcp-sign-in";
 import { msg, type Msg } from "./messages";
@@ -25,6 +25,8 @@ export class McpRegistry implements GatewayStore {
     private readonly background: (p: Promise<unknown>) => void = () => {},
     // workerd の fetch は、オブジェクトの method として呼ぶと Illegal invocation になる
     private readonly send: typeof fetch = ((input: RequestInfo, init?: RequestInit) => fetch(input, init)) as typeof fetch,
+    /** この action の公開先。自分自身は上流に登録も中継もしない */
+    private readonly ownOrigin = "",
   ) {
     this.signIn = new McpSignIn(kv, secret, send);
   }
@@ -49,6 +51,7 @@ export class McpRegistry implements GatewayStore {
   }
 
   private async save(s: { name: string; url: string; tools: Found }, credential: Pick<TokenServer, "auth" | "box"> | Pick<OAuthServer, "auth" | "box" | "signIn">): Promise<Saved> {
+    if (isOwnHost(s.url, this.ownOrigin)) return { ok: false, error: msg("mcp_server_url_own") };
     const all = await this.servers();
     const prev = all.find((x) => x.name === s.name);
     if (!prev && all.length >= MAX_SERVERS) return { ok: false, error: msg("mcp_server_limit", { max: MAX_SERVERS }) };
@@ -71,6 +74,7 @@ export class McpRegistry implements GatewayStore {
 
   /** clientFrom は、貼ったクライアントを写す元のサーバの名前 */
   async connect({ clientFrom, ...p }: Parameters<McpSignIn["start"]>[0] & { clientFrom?: string | null }) {
+    if (isOwnHost(p.url, this.ownOrigin)) return { ok: false as const, error: msg("mcp_server_url_own") };
     const prev = (await this.get(p.name)) ?? null;
     if (!prev && (await this.servers()).length >= MAX_SERVERS) return { ok: false as const, error: msg("mcp_server_limit", { max: MAX_SERVERS }) };
     return this.signIn.start(p, prev, clientFrom ? ((await this.get(clientFrom)) ?? null) : null);
@@ -123,6 +127,7 @@ export class McpRegistry implements GatewayStore {
     }
     const s = await this.get(name);
     if (!s) return { ok: false, reason: "action app: no such MCP server. It may have been removed on the action page." };
+    if (isOwnHost(s.url, this.ownOrigin)) return { ok: false, reason: "action app: this server is the action app itself, which the container may not call. The owner can remove it on the action page." };
     const runs = await this.activeRuns();
     const reason = refuseMcp(s, runsFor(runs, from), tool);
     const call = tool === null ? null : crypto.randomUUID();

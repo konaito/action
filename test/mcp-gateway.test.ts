@@ -81,7 +81,8 @@ test("許した道具の呼び出しに、上流の URL とトークンを Worke
   expect(sent[0].url).toBe(URL_);
   expect(sent[0].redirect).toBe("manual");
   expect(Object.fromEntries(sent[0].headers)).toEqual({
-    authorization: `Bearer ${TOKEN}`, accept: "application/json, text/event-stream", "content-type": "application/json", "user-agent": "action", "mcp-session-id": "s1", "mcp-protocol-version": "2025-11-25",
+    authorization: `Bearer ${TOKEN}`, accept: "application/json, text/event-stream", "content-type": "application/json", "user-agent": "action",
+    "x-action-gateway": "1", "mcp-session-id": "s1", "mcp-protocol-version": "2025-11-25",
   });
   expect(sent[0].body).toEqual(call("get_me", { a: 1 }));
 });

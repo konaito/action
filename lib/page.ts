@@ -553,6 +553,17 @@ $("env-form").onsubmit = async (e) => {
   $("env-state").textContent = !body.applied ? t("env_not_applied") : body.continued ? t("env_continued", { count: body.continued }) : t("env_saved");
   loadEnv();
 };
+// The link set_repo_env returns (lib/mcp-tools/repo-env.ts) opens this form with the repository and the name filled in. The value is never read from the URL, and nothing is submitted here
+function showEnvEntry() {
+  const q = new URLSearchParams(location.search);
+  const repo = q.get("env-repo") || "", name = q.get("env-name") || "";
+  if (!/^[\\w.-]+\\/[\\w.-]+$/.test(repo) || !/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(name)) return;
+  history.replaceState(null, "", location.pathname + location.hash);
+  $("env-repo").value = repo;
+  $("env-name").value = name;
+  $("env-section").scrollIntoView();
+  $("env-value").focus();
+}
 async function loadTokens() {
   const r = await api("tokens", { cache: "no-store" }).catch(() => null);
   if (!r || !r.ok) { fail("token-error", t("tokens_failed")); return; }
@@ -978,6 +989,7 @@ showConnected();
 loadModel();
 loadSettings();
 refresh();
+showEnvEntry();
 </script>
 </body>
 </html>`;

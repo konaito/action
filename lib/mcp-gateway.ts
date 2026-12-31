@@ -9,7 +9,7 @@
 // GET の SSE は 405 で断る（仕様で許されている）。つないだままの応答がコンテナの自動停止を妨げるかを確かめていないため
 import { createParser } from "eventsource-parser";
 import type { EgressFrom } from "./egress";
-import { isToolName, type McpCall, type McpGrant } from "./mcp-servers";
+import { GATEWAY_HEADER, isToolName, type McpCall, type McpGrant } from "./mcp-servers";
 import { refusedAgain, type Credential } from "./mcp-sign-in";
 
 export interface GatewayStore {
@@ -182,7 +182,7 @@ export async function gateway(req: Request, from: EgressFrom, store: GatewayStor
     waitUntil(store.mcpDone(call, outcome, bytes));
   };
 
-  const headers = new Headers({ accept: "application/json, text/event-stream", "user-agent": "action" });
+  const headers = new Headers({ accept: "application/json, text/event-stream", "user-agent": "action", [GATEWAY_HEADER]: "1" });
   if (message) headers.set("content-type", "application/json");
   for (const h of ["mcp-session-id", "mcp-protocol-version"]) {
     const v = req.headers.get(h);
