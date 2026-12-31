@@ -69,6 +69,7 @@ import {
   fileLimits,
   INSTANCE_SPECS,
   isInstanceType,
+  LIMIT_KEYS,
   LIMIT_RANGE,
   monthOf,
   readLimits,
@@ -569,6 +570,28 @@ class WorkspaceObject extends DurableObject<Env> {
     if (id !== MAIN_CONTAINER) return this.unit(id).unitView();
     const [s, lastError] = await Promise.all([this.session(), this.kv.get<Text>("lastError")]);
     return { phase: s?.phase ?? "stopped", error: lastError ?? null };
+  }
+
+  /**
+   * main と、environmentId を知っている台か起動中と数えている台の一覧。MCP の list_containers が読む。
+   * 台帳の保存だけを読み、台の Durable Object は呼ばない。台の記録は run の数だけ増えるので、limit で切る
+   */
+  async containerList(limit: number) {
+    await this.ledgerOnly();
+    const [s, lastError, stored, units] = await Promise.all([this.session(), this.kv.get<Text>("lastError"), this.kv.get<Environments>("environments"), this.fleet.units()]);
+    const envs = Object.entries(stored ?? {});
+    const envOf = new Map(envs.map(([env, id]) => [id, env]));
+    const known = envs.map(([, id]) => id).reverse();
+    const ids = [...new Set([...Object.keys(units), ...known])].filter((id) => id !== MAIN_CONTAINER);
+    const shown = ids.slice(0, limit);
+    const repos = await Promise.all(
+      shown.map(async (id) => (await this.kv.get<{ repo: string }>(isIsolatedUnit(id) ? isolatedKey(id) : unitRepoKey(id)))?.repo ?? null),
+    );
+    return {
+      main: { environmentId: envOf.get(MAIN_CONTAINER) ?? null, phase: s?.phase ?? ("stopped" as Phase), reason: s?.reason ?? null, lastError: lastError ?? null, bootMs: s?.marks ?? {} },
+      others: shown.map((id, i) => ({ container: id, environmentId: envOf.get(id) ?? null, repo: repos[i], active: id in units })),
+      total: ids.length,
+    };
   }
 
   /** apiOnly は API の run が起こすとき */
@@ -2602,6 +2625,13 @@ class WorkspaceObject extends DurableObject<Env> {
         ? stopReason({ now, startedAt: s.startedAt, lastTurnAt: s.lastTurnAt, used: usedMs(await this.kv.get<Usage>("usage"), now), limits: await this.limits(), apiOnly: s.apiOnly === true })
         : null;
     return { ok: true, stops };
+  }
+
+  /** 渡した項目だけを替えて setLimits に通す。null の項目は設定ファイルの値に戻る。同じ呼び出しの中で読んで書くので、同時の変更を落とさない */
+  async patchLimits(patch: Record<string, number | null>) {
+    const o = await this.overrides();
+    const values = effectiveLimits(this.env, o);
+    return this.setLimits({ ...Object.fromEntries(LIMIT_KEYS.filter((k) => k in o).map((k) => [k, values[k]])), ...patch });
   }
 
   /** main の t3 の既定のモデルを、画面で選んだ既定（無ければ DEFAULT_MODEL）にする */
