@@ -9,6 +9,9 @@ const googleLink = (path: string, label: string) => `<a href="https://console.cl
 const GOOGLE_PERSONAL_MODE = "auth/overview/personal?apis=ws,wsmcp,tasksmcp&amp;clientType=web&amp;isAgent=true";
 const GMAIL_SCOPE = PRESETS.find((p) => p.name === "gmail")!.scope;
 
+/** 外部の MCP の欄を開く URL で、画面が URL の欄に入れてよい形。問い合わせと利用者名は入らない（lib/mcp-tools/connections.ts） */
+export const MCP_ENTRY_URL = /^(?=.{1,512}$)https:\/\/[a-z0-9.-]+(:[0-9]{1,5})?\/[A-Za-z0-9._~%\/-]*$/;
+
 /** script に埋める JSON。</script> で途中で閉じないようにする */
 const embed = (v: unknown) => JSON.stringify(v).replace(/</g, "\\u003c");
 
@@ -564,10 +567,11 @@ function showEnvEntry() {
   $("env-section").scrollIntoView();
   $("env-value").focus();
 }
-// The links get_github_token_entry_link and get_claude_key_entry_link return (lib/mcp-tools/keys.ts) open one of these secret fields. Only the listed fields are filled from the URL. The secret is never read from it, and nothing is submitted here
+// The links the get_..._entry_link tools return (lib/mcp-tools/keys.ts, connections.ts) open one of these secret fields. Only the listed fields are filled from the URL. The secret is never read from it, and nothing is submitted here
 const ENTRIES = new Map([
   ["claude-key", { secret: "key", fill: {} }],
   ["github-token", { secret: "gh-token", fill: { "gh-owner": /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/ } }],
+  ["mcp-token", { secret: "mcp-token", fill: { "mcp-name": ${SERVER_NAME}, "mcp-url": ${MCP_ENTRY_URL} } }],
 ]);
 function showEntry() {
   const q = new URLSearchParams(location.search);

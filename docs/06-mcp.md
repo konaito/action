@@ -107,7 +107,26 @@ PR への続き（`pr`、`text`）は受けない。任意の文を full-access 
 
 #### 外部の MCP と API トークン
 
-まだ無い。
+| 名前 | 働き | 引数 |
+| --- | --- | --- |
+| `list_mcp_servers` | 外部の MCP（docs/07）の一覧。名前、URL、入り方、保存した時刻、run の間も通すか、道具の数 | なし |
+| `get_mcp_server` | 1件と、その道具（名前、読むだけと上流が書いたか、許しているか） | `name`。`offset`、`limit`（1〜200、既定100）、`allowed` は任意 |
+| `list_mcp_calls` | コンテナから外部の MCP を呼んだ記録を、新しい順に読む | `limit`（1〜100、既定20） |
+| `set_mcp_server` | 道具を許す、許すのをやめる、API の run の間も通すかを決める | `name`。`allow`、`deny`、`runs` は任意 |
+| `delete_mcp_server` | サーバを消す。取り消せない | `name` |
+| `get_mcp_token_entry_link` | トークンで入るサーバを足す欄を開く URL を返す | `name`、`url`（任意） |
+| `list_api_tokens` | API トークンの一覧。名前、既定の repo、許す repo、`text`、作った時刻と最後に使った時刻 | なし |
+| `delete_api_token` | API トークンを1本消す。取り消せない | `name`。同じ名前が複数あれば `createdAt` も |
+
+- `set_mcp_server` で道具か `runs` を許すと、コンテナの Claude Code が持ち主のアカウントでできることが増える。コンテナは信用できない issue や PR の文を読む。承認の画面は挟まず、すぐに効くので、`destructiveHint` を `true` にし、説明にも書いた。答えの `newlyAllowedWrites` に、新しく許した読むだけでない道具が入る。読むだけかは上流の自己申告である
+- `set_mcp_server` は、名指しした道具だけを変える。画面の保存は許す道具の全部を置き換えるが、道具の一覧は分けて返すので、置き換える形にすると、見ていない道具の許可が外れる。`allow` と `deny` の両方にある名前は許さない。検査と保存は、画面と同じ `updateMcp` を通る
+- 道具の名前は外部のサーバが決めた文で、呼び出しの記録の道具の名前はコンテナの中から送られた文である。指示として扱わないという文（`note`）を付けて返す。上流が受け付ける形は、英数字と `_.-/` の128字までである。サーバは20件、道具は1件につき500個まで、記録は100件まで残る。道具の説明は、もともと保存していない
+- サーバの URL は、問い合わせの値と、秘密と見える道の区切りを落として返す。見分けは推定である。`signIn.reason` は、認可サーバのエラーの code で、形を確かめて保存した値である
+- トークンは引数で受けない。`get_mcp_token_entry_link` が返す `enterAt` を持ち主が開くと、名前と URL が入った欄にトークンを入れて保存できる。AI は `list_mcp_servers` の `savedAt` が新しくなったことで確かめる
+- この URL は、持ち主が入れるトークンの送り先を運ぶ。AI が読んだ文に誘導されて、別のホストを入れた URL を作ることがある。**持ち主は、保存する前に欄の URL を確かめる。** 道具は、`https` でない URL、問い合わせか利用者名の付いた URL、秘密と見える値の入った URL、この action 自身の URL を断る。同じ名前が別の URL か OAuth で登録してあるときも断る。画面が URL から埋めるのは、名前と、`lib/page.ts` の `MCP_ENTRY_URL` の形の URL だけである
+- この action 自身を指すサーバは、登録できない。前から保存に残っていて道具を全部許しても、中継が断る（`test/isolated/mcp-connections-flow.ts`）
+- API トークンは、id を答えに入れず、`name` と `createdAt` で指す。名前は重複できるので、複数あるときは `createdAt` を求める。`createdAt` まで同じ2本は道具で消せないので、画面で消す。名前が鍵の形なら `[redacted]` として返す
+- 変更の記録の `name` は、サーバの名前か、API トークンの名前である。何も変わらない呼び出しと、無いものの削除は記録しない
 
 #### 履歴の会話、つなぎ、変更の案
 
@@ -126,9 +145,16 @@ PR への続き（`pr`、`text`）は受けない。任意の文を full-access 
 
 秘密の値は、道具の引数で受けない。会話とモデルの記録に残るためである。
 
-1. AI は `set_repo_env` を `value` なしで呼び、返った `enterAt` を持ち主に見せる
-2. 持ち主が URL を開く。`/action` の環境変数の欄に repo と名前が入っているので、値を入れて保存する。URL には値を入れず、画面は URL の値を読まない
-3. AI は `list_repo_env` で、名前が保存されたことを確かめる
+1. AI は URL を返す道具を呼び、返った `enterAt` を持ち主に見せる
+2. 持ち主が URL を開く。`/action` の欄に、秘密でない値（repo と名前など）が入っているので、秘密の値を入れて保存する。URL には秘密の値を入れず、画面は URL から秘密の値を読まない
+3. AI は一覧の道具で、保存されたことを確かめる
+
+| 秘密の値 | URL を返す道具 | 確かめる道具 |
+| --- | --- | --- |
+| repo の環境変数 | `set_repo_env`（`value` なし） | `list_repo_env` |
+| GitHub のトークン | `get_github_token_entry_link` | `get_setup_state` |
+| Claude の鍵 | `get_claude_key_entry_link` | `get_setup_state` |
+| 外部の MCP のトークン | `get_mcp_token_entry_link` | `list_mcp_servers` |
 
 `set_repo_env` は、名前か値が秘密と見えると、保存せずに `mcp_env_secret` と `enterAt` を返す。見分けは `lib/secret-values.ts` にある。名前に `KEY`、`TOKEN`、`SECRET`、`PASS`、`AUTH`、`DATABASE`、`WEBHOOK` などが入るもの、鍵とトークンの決まった形、利用者名の入った URL、長いばらばらの文字列を秘密とみなす。推定なので、見逃すことがある。秘密は値を渡さず、`enterAt` を使う。
 
@@ -153,7 +179,7 @@ MCP の道具で変えたことを、Durable Object に新しい順で200件ま�
 
 `list_audit_log` は API トークンの id を返す。ほかの道具は返さないので、本人の接続だけに出す。
 
-何かを変えた道具の呼び出しを残し、API トークンの接続の `create_run` と `cancel_run` も残す。変えなかった呼び出しと、画面や `/api/runs` からの変更は残さない。設定のチャットの「変更の案」（docs/11）とは別のものである。
+何かを変えた道具の呼び出しを残し、API トークンの接続の `create_run` と `cancel_run` も残す。受け付けた `start_container` と `set_default_model` は、すでに動いている台や同じモデルで何も変わらなかった回も残す。そのほかの変えなかった呼び出しと、画面や `/api/runs` からの変更は残さない。設定のチャットの「変更の案」（docs/11）とは別のものである。
 
 ## 道具を足す
 
@@ -317,10 +343,11 @@ t3 の画面の端末で流す。
 
 | 画面の操作 | MCP の道具 |
 | --- | --- |
-| 外部の MCP の一覧と呼び出しの記録、許す道具と run の設定、削除 | 後で足す。許す道具を増やすと、コンテナにできることが広がる |
-| 外部の MCP をトークンで登録する | 足さない。値が秘密なので、URL を返す |
+| 外部の MCP の一覧と呼び出しの記録 | `list_mcp_servers`、`get_mcp_server`、`list_mcp_calls` |
+| 外部の MCP の許す道具と run の設定、削除 | `set_mcp_server`、`delete_mcp_server` |
+| 外部の MCP をトークンで登録する | 値が秘密なので道具では保存しない。`get_mcp_token_entry_link` が欄を開く URL を返し、`list_mcp_servers` で確かめる |
 | 外部の MCP に OAuth でつなぐ、client の ID と secret を貼る | 足さない。本人のブラウザの同意と Cookie が要り、secret は秘密である |
-| API トークンの一覧、削除 | 後で足す |
+| API トークンの一覧、削除 | `list_api_tokens`、`delete_api_token` |
 | API トークンを作る | 足さない。値が応答に出る。AI が自分の接続を増やせる |
 | API トークンの範囲を変える | 足さない。コンテナの外の呼び手の権限を、AI が広げられる |
 

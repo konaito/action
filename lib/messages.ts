@@ -377,6 +377,9 @@ const ERRORS = {
   // ---- ここまで: GitHub と Claude の鍵
 
   // ---- MCP の道具: 外部の MCP と API トークン。この群の文は、次の行との間に足す
+  api_token_ambiguous: ["Several API tokens have this name. Pass createdAt from list_api_tokens too", "この名前の API トークンは複数あります。list_api_tokens の createdAt も渡してください"],
+  mcp_entry_name_taken: ["A server with this name is saved with another URL or signs in with OAuth. Use another name, or delete it first", "この名前のサーバは、別の URL か OAuth のログインで保存されています。別の名前にするか、先に消してください"],
+  mcp_entry_url_secret: ["This URL cannot go into a link: it has a query, or a part that looks secret. Leave url out and let the owner type it", "この URL はリンクに入れられません。問い合わせの値か、秘密と見える部分があります。url を省き、持ち主に入れてもらってください"],
   // ---- ここまで: 外部の MCP と API トークン
 
   // ---- MCP の道具: 履歴の会話、つなぎ、変更の案。この群の文は、次の行との間に足す

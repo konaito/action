@@ -62,7 +62,7 @@ const SETTING_CODES = ``;
 const KEY_CODES = ``;
 
 // 外部の MCP と API トークン
-const CONNECTION_CODES = ``;
+const CONNECTION_CODES = `api_token_ambiguous mcp_entry_name_taken mcp_entry_url_secret`;
 
 // 履歴の会話、つなぎ、変更の案
 const HISTORY_CODES = ``;
