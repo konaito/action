@@ -88,7 +88,7 @@ const backend: RunsBackend & MetaBackend & McpBackend = {
 };
 
 /** 本番と同じ順で、Access の JWT、API トークン、道具の順に通す */
-async function send(o: { jwt?: string; headers?: Record<string, string>; body?: object; method?: string; path?: string; env?: AccessEnv } = {}): Promise<Response> {
+async function send(o: { jwt?: string; headers?: Record<string, string>; body?: object; method?: string; path?: string; env?: AccessEnv; own?: string } = {}): Promise<Response> {
   const { caller } = await import("../lib/runs-auth");
   const method = o.method ?? "POST";
   const req = new Request(HOST + (o.path ?? "/api/mcp"), {
@@ -99,7 +99,7 @@ async function send(o: { jwt?: string; headers?: Record<string, string>; body?: 
   const v = await inspect(req, o.env ?? env, keys);
   if (v.no) return new Response(v.no.text, { status: v.no.status, headers: v.no.headers });
   if (foreignOrigin(req)) return new Response("cross-origin request refused", { status: 403 });
-  const who = await mcpCaller(req, v.person, caller);
+  const who = await mcpCaller(req, v.person, o.own ?? HOST, caller);
   return who instanceof Response ? who : serveMcp(req, who, backend);
 }
 /** 2025年版の返事は1件だけの SSE、2026年版は JSON で来る */
@@ -151,6 +151,14 @@ test("MCP の Access アプリの JWT は、/api/mcp の外では断る", async 
 test("mcpAud を書くまで、/api/mcp は誰にも開かない", async () => {
   for (const aud of [AUD, RUNS_AUD, MCP_AUD]) expect((await send({ jwt: await jwt(PERSON, aud), env: { ...env, CF_ACCESS_MCP_AUD: "" } })).status).toBe(403);
 });
+test("公開先が分からない導入と、公開先でないホストで受けた要求には、管理の道具を出さない", async () => {
+  const { caller } = await import("../lib/runs-auth");
+  const req = new Request(`${HOST}/api/mcp`, { method: "POST" });
+  for (const [own, admin] of [[HOST, true], ["", false], [undefined, false], ["https://other.example.com", false]] as const) {
+    expect([own, await mcpCaller(req, true, own, caller)]).toEqual([own, expect.objectContaining({ admin })]);
+  }
+});
+
 test("別のサイトのページからは、本人の Cookie があっても送れない", async () => {
   const t = await jwt(PERSON);
   for (const origin of ["https://evil.example", "null"]) expect((await send({ jwt: t, headers: { origin } })).status).toBe(403);

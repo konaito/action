@@ -39,10 +39,14 @@ PR への続き（`pr`、`text`）は受けない。任意の文を full-access 
 | `delete_repo_env` | 消す。`need: true` は、足りない名前の一覧から外すだけ | `repo`、`name`、`need` |
 | `list_audit_log` | MCP の道具が変えたことの記録 | `limit`（1〜200、既定50） |
 
-本人のログインでも、次の2つの要求には出さない。
+本人のログインでも、次の要求には出さない。
 
 - `Authorization: Bearer yon_…` を併せて送った要求
-- action の中継の印（`x-action-gateway`）が付いた要求（下の「コンテナから届かないこと」）
+- action の中継の印（`x-action-gateway`）が付いた要求
+- 公開先（`PUBLIC_ORIGIN`）のホストに https で届いたのでない要求。http、ホスト名の末尾にドットを付けた要求、HTTP/3 の要求、ほかのホスト名の要求が当たる。コンテナから Worker に回せない形だからである
+- 公開先が分からない導入（`domain` も `workersSubdomain` も無い）の要求
+
+理由は下の「コンテナから届かないこと」にある。
 
 ### 秘密の値
 
@@ -102,19 +106,55 @@ claude mcp add --transport http action https://<host>/api/mcp
 
 ### コンテナから届かないこと
 
-コンテナの Claude Code、Codex、agy は、信用できない issue や PR の文を読む。そこから管理の道具に届く道を、次のように調べた。
+コンテナの Claude Code、Codex、agy は、信用できない issue や PR の文を読む。そこから管理の道具に届く道を塞ぐ。
+
+#### 塞ぎ方
+
+コンテナを start する前に、公開先のホストと claude.ai のコネクタの中継（`mcp-proxy.anthropic.com`）への通信を、Worker に回すよう登録する（`lib/egress-block.ts`）。`main`、run の台、隔離した台、設定の台のどれにも同じ登録をする。回すのは、HTTPS の 443、2053、2083、2087、2096、8443 と、http の 80 である。
+
+- 公開先の `/api/mcp` とその下は、Worker が 403 で断る。大文字、末尾のドット、ポート、`%` の符号化、`..`、重ねた `/` で書き分けても同じである
+- 公開先のほかの道は、Worker が公開先へ送り直す。コンテナから `/api/runs` を呼ぶ使い方は変わらない。送り直した要求も Access を通るように、compatibility flag の `global_fetch_strictly_public` を付けた。送り直す要求には `x-action-gateway` を付ける
+- `mcp-proxy.anthropic.com` は、どの道も 403 で断る。この中継を使うのは、Claude Code の claude.ai コネクタだけである（2.1.347 の本体を調べた。Codex と agy の実行ファイルには名前が無い）。コネクタは `disableClaudeAiConnectors` で前から使えないので、使える機能は変わらない
+
+登録はコンテナを start するときにだけ行う。デプロイの前から動いているコンテナは、止めて起こすまで前の登録のままである。
 
 | 道 | 結果 | 確かめ方 |
 | --- | --- | --- |
-| 自分のホストの `/api/mcp` へ直接 HTTPS | 認証が無いので Access が断る。Worker が受けて値を付けるのは GitHub と Anthropic と中継の架空のホストだけで、自分のホストへの通信は受けない | `test/mcp-container-reach.test.ts`、`test/egress.test.ts`。本番のコンテナからは未確認 |
-| 自分の `/api/mcp` を外部の MCP（docs/07）に登録し、本人のログインを預ける | 塞いだ。公開先（`PUBLIC_ORIGIN`）と同じホストは、登録も、ログインも、中継もしない。中継と道具の一覧の読み取りには `x-action-gateway` を付け、`/api/mcp` はこの印のある要求に管理の道具を出さない。コンテナの要求のヘッダは転送しないので、コンテナからは外せない | 試験。Access が印のヘッダを Worker まで通すことは、本番で未確認 |
-| コンテナの中で Claude.ai にログインし、claude.ai のコネクタを使う | Claude Code は `disableClaudeAiConnectors` でコネクタを読まない | 設定は試験。本物のログインでは未確認。ログインの値を読んで Anthropic の口を直接呼ぶ道は、塞いでいない（未確認） |
-| コンテナの Claude Code で MCP の OAuth ログインをする（`claude mcp add` と `/mcp`） | 塞いだ。`managed-settings.json` の `deniedMcpServers` で、道が `/api/mcp` のサーバを使わせない。どのホストにも当たるので、道が `/api/mcp` の他のサービスは、画面から登録して中継で使う | Claude Code 2.1.358 に同じ値を利用者の設定で渡し、`claude mcp add` が断ることを確かめた。コンテナの中では未確認 |
-| curl などで OAuth を手で行う、`cloudflared access login`、Codex と agy の MCP の設定 | **塞いでいない。** 持ち主が、コンテナから出た URL を開いて Access で許可すると、トークンがコンテナに入る | コードと文書を読んだ。実際には試していない |
+| コンテナから curl、手作業の OAuth、Codex と agy の MCP の設定で、公開先の `/api/mcp` を呼ぶ | 塞いだ | 手元の Docker のコンテナから試した。本番では未確認 |
+| claude.ai のコネクタの中継を呼ぶ | 塞いだ | 同じ |
+| 自分の `/api/mcp` を外部の MCP（docs/07）に登録し、本人のログインを預ける | 塞いだ。公開先と同じホストは、登録も、ログインも、中継もしない。中継には `x-action-gateway` を付ける | 試験。Access が印のヘッダを Worker まで通すことは、本番で未確認 |
+| コンテナの Claude Code で MCP の OAuth ログインをする（`claude mcp add` と `/mcp`） | `managed-settings.json` の `deniedMcpServers` で、道が `/api/mcp` のサーバも使わせない。どのホストにも当たるので、道が `/api/mcp` の他のサービスは、画面から登録して中継で使う | コンテナの Claude Code 2.1.347 で、`claude mcp add` が断ることを確かめた。`/API/MCP`、`/api//mcp`、`/api/%6dcp` は足せる。公開先なら Worker が断る |
 
-最後の道は、持ち主がコンテナから出た認可の URL を開かないことで防ぐ。コードで塞ぐには、コンテナから自分のホストへの通信を Worker で受けて断る方法がある。コンテナから `/api/runs` を呼ぶ使い方にも影響し、本番でしか確かめられないので、入れていない。
+#### 残る道
 
-別のホスト名（独自ドメインと別に開いた口など）で自分の `/api/mcp` を中継に登録した場合は、印があるので管理の道具は出ない。run と読むだけの道具は、本人の範囲（全部の repo）でコンテナから届く。この道は、管理の道具を足す前からある。
+下の表の最後の1つを除き、持ち主がコンテナから出た認可の URL を開いて Access で許可し、コンテナの中にトークンができた後の話である。**持ち主がコンテナから出た URL を開かないことが、引き続き必要である。** 認可サーバは team のドメインにあるので、コンテナの中のログインは最後まで進む。
+
+| 道 | 成り立つ条件 | 確かめ方 |
+| --- | --- | --- |
+| トークンをコンテナの外の機械に送り、そこから `/api/mcp` を呼ぶ。Anthropic の Messages API の MCP connector に、自分のログインと一緒に渡す形も当たる | コンテナからその送り先に届く | コードを読んだ。試していない |
+| TLS のサーバ名（SNI）に別の名前を入れ、`Host` だけを公開先にする | Cloudflare が、SNI と `Host` の違う要求を公開先の Worker に届ける。同じアカウントの別のホスト名が要る見込みである | 手元では Worker に回らないことを確かめた。本番の Cloudflare が受けるかは未確認 |
+| `wrangler` などで足した、公開先でない別のホスト名を使う | そのホスト名でも Worker が動く。管理の道具は出ない。run と読むだけの道具は出る | 試験 |
+| 本人がコンテナの中で Claude.ai にログインし、そのログインの値で、中継でない Anthropic の口から claude.ai のコネクタを呼ぶ。新しい許可は要らない | claude.ai にこの action のコネクタがあり、Anthropic の側にそういう口がある | 口があるかは未確認 |
+
+HTTP/3（UDP）と、http の 80 以外のポートは、手元では Worker に回らなかった。`/api/mcp` までは届くが、管理の道具は出ない。run と読むだけの7つの道具は、トークンがあれば出る。
+
+`cloudflared access login` を画面の Access アプリに使うと、`/action` の API に本人として届く見込みである。これは MCP の道具を足す前からある道で、ここでは塞いでいない（試していない）。
+
+公開先の登録は、`action.config.json` から決まるホスト1つだけである。
+
+#### 本番で確かめること
+
+デプロイの後、コンテナを一度止めて起こし、t3 の画面の端末で順に流す。どれも読むだけである。`<host>` は公開先にする。
+
+1. `curl -sS -o /dev/null -w '%{http_code}\n' https://<host>/api/runs` — 302、401、403 のどれかなら、Worker の送り直しが Access まで届いている。404、522、本文の `error code: 1042` は送り直しの失敗で、コンテナから公開先を呼べない
+2. 呼び手のサービストークンと API トークンをコンテナで使っている場合は、ふだんの `GET /api/runs` が 200 で返る
+3. `curl -sS https://<host>/api/mcp` と、`https://<host>:8443/api/mcp`、`https://<host>./api/mcp`、`http://<host>/api/mcp` — どれも `action app:` で始まる 403
+4. `curl -sS https://mcp-proxy.anthropic.com/` — `action app:` で始まる 403
+5. `curl -sS --http3-only -o /dev/null -w '%{http_code}\n' https://<host>/api/mcp` — 時間切れなら UDP は出られない。HTTP の番号が返れば出られる
+6. `curl -sS -o /dev/null -w '%{http_code}\n' -H 'Host: <host>' https://<同じアカウントの別のホスト名>/api/mcp` — 403 の Cloudflare のエラーなら、SNI と `Host` の違う要求は届かない。401 なら届く
+7. `/action` の記録と Workers Logs で、コンテナの起動に失敗していないことと、`egress intercept with a trailing dot not registered` が無いことを見る
+
+別のホスト名で自分の `/api/mcp` を中継に登録した場合は、印があるので管理の道具は出ない。run と読むだけの道具は、本人の範囲（全部の repo）でコンテナから届く。この道は、管理の道具を足す前からある。
 
 ### 画面の操作と道具の対応
 
@@ -123,7 +163,8 @@ claude mcp add --transport http action https://<host>/api/mcp
 | 画面の操作 | MCP の道具 |
 | --- | --- |
 | コンテナの状態、次に止まる時刻、今月の時間 | もうある（`get_status`） |
-| 鍵とトークンの保存の有無、repo を開く状況、退避の時刻、メモリ | 後で足す（値は返さない） |
+| 鍵とトークンの保存の有無、repo を開く状況、退避の時刻 | 後で足す（値は返さない） |
+| コンテナのメモリの使用量（`/action/api/metrics`） | 後で足す |
 | コンテナの起動、停止 | 後で足す |
 | 止まった台の状態を読む、起こす | 後で足す |
 | 履歴の一覧、1件を読む | もうある（`list_sessions`、`get_session`） |
@@ -186,5 +227,6 @@ RFC 9728 の既定の置き場 `/.well-known/oauth-protected-resource/api/mcp` �
 まだ確かめていないこと
 
 - claude.ai とスマホのアプリから実際につなぐこと。本人のログインが要る
+- 上の「本番で確かめること」の項目
 - 本人の接続にだけ出す5つの道具は、本番で呼んでいない。手元の `DEV_NO_AUTH` は本人とみなさないので、`vite` でも出ない。試験は `test/mcp.test.ts` と `test/isolated/mcp-admin-flow.ts` にある
 - MCP の `create_run` から PR ができるまで。受け付けた後の流れは `/api/runs` と同じ関数を通る

@@ -1,9 +1,10 @@
 // コンテナから GitHub と Anthropic へ出る要求を、Access の検査より前に受けて中継する（lib/egress.ts）。
-// 架空のホストへの要求は、外部の MCP への中継に回す（lib/mcp-gateway.ts）。そのうち設定のチャットの道は、Worker の中で答える（lib/settings-mcp.ts）。
+// 断る宛先と公開先への要求は、先に lib/egress-block.ts が答える。架空のホストへの要求は、外部の MCP への中継に回す（lib/mcp-gateway.ts）。そのうち設定のチャットの道は、Worker の中で答える（lib/settings-mcp.ts）。
 // Sandbox の Durable Object が intercept に渡した入口だけが props を持つ。外から来た要求は props が無いので次へ回る
 import { defineMiddleware } from "void";
 import { workspace } from "../durable-objects/workspace";
 import { egressFrom, relay, type EgressFrom } from "../lib/egress";
+import { answerRefused } from "../lib/egress-block";
 import { gateway } from "../lib/mcp-gateway";
 import { MCP_GATEWAY_HOST } from "../lib/mcp-servers";
 import { isSettingsMcp } from "../lib/settings-chat";
@@ -20,6 +21,8 @@ function fromSandbox(c: { executionCtx: unknown }): EgressFrom | null {
 export default defineMiddleware(async (c, next) => {
   const from = fromSandbox(c);
   if (!from) return next();
+  const refused = await answerRefused(c.req.raw, (c.env as { PUBLIC_ORIGIN?: string }).PUBLIC_ORIGIN);
+  if (refused) return refused;
   const url = new URL(c.req.url);
   if (isSettingsMcp(url)) return settingsMcp(c.req.raw, from, workspace());
   if (url.hostname === MCP_GATEWAY_HOST) return gateway(c.req.raw, from, workspace(), (p) => c.executionCtx.waitUntil(p));

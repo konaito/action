@@ -29,7 +29,7 @@ const answers: string[] = [];
 async function raw(o: Who, body: string) {
   const { caller } = await import("../../lib/runs-auth");
   const req = new Request(`${HOST}/api/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", "user-agent": "claude-code/9.9 (me@example.com)", ...o.headers }, body });
-  const who = await mcpCaller(req, o.person, caller);
+  const who = await mcpCaller(req, o.person, HOST, caller);
   if (who instanceof Response) throw new Error(`refused: ${who.status}`);
   const res = await serveMcp(req, who as McpWho, backend);
   const text = await res.text();

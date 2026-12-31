@@ -153,6 +153,7 @@ GitHubのトークンとClaudeの鍵の値は、コンテナに入れない。�
 - 要求のURLは、コンテナが決める`Host`から作られる。Workerはホストを許可リストと照合し、送り先のURLを自分で組み立て、`redirect: "manual"`で送る。`Host`を偽った要求は403で断る
 - repoとorganizationの設定を変える要求は、Workerが403で断る。対象は、repoの設定、ブランチの保護、ruleset、協力者、鍵、webhook、Actionsのsecretと変数、organizationへの書き込み、GraphQLの同じ操作である。知っている道を断る拒否のリストなので、漏れがありうる。ブランチの保護を外す知っている道は断るので、GitHubの側の保護は効き続ける見込みである
 - マージとrefの書き換えは、Workerでは断らない。本人がT3 Codeの画面から使うためである。これらはコンテナの中の歯止め（`container/hooks/guard.mjs`）だけが見る
+- 公開先のホストと`mcp-proxy.anthropic.com`への通信も Worker に回し、公開先の`/api/mcp`とコネクタの中継を断る（`lib/egress-block.ts`、[docs/06](06-mcp.md)の「コンテナから届かないこと」）
 - 中継するのは4つのホストだけである。ghcr.io、npm.pkg.github.com、raw.githubusercontent.com、gistへの要求には値が付かず、目印のまま出る。これらにトークンで入る使い方はできなくなった
 
 作りは次のとおりである。

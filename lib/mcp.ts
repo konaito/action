@@ -6,6 +6,7 @@ import { createMcpHandler, McpServer, type CallToolResult } from "@modelcontextp
 import { z } from "zod";
 import type { CreateRunResult } from "../durable-objects/workspace";
 import { mcpChallenge } from "./access";
+import { isAdminRequest } from "./egress-block";
 import { clientLabel, type AuditChange, type AuditEntry } from "./mcp-audit";
 import { GATEWAY_HEADER } from "./mcp-servers";
 import { auditTools, type AuditBackend } from "./mcp-tools/audit";
@@ -42,8 +43,8 @@ export type McpWho = Caller & { admin: boolean };
  * 本人のログインか OAuth なら通す。サービストークンなら API トークン（yon_）も確かめる。
  * 消したトークンも 401 にする（MCP の仕様は、無効なトークンに 401 を求める）
  */
-export async function mcpCaller(req: Request, person: boolean, byToken: (req: Request) => Promise<Caller | Response>): Promise<McpWho | Response> {
-  if (person) return { id: PERSON, repo: null, admin: mayAdminister(req) };
+export async function mcpCaller(req: Request, person: boolean, ownOrigin: unknown, byToken: (req: Request) => Promise<Caller | Response>): Promise<McpWho | Response> {
+  if (person) return { id: PERSON, repo: null, admin: mayAdminister(req, ownOrigin) };
   const who = await byToken(req);
   if (!(who instanceof Response)) return { ...who, admin: false };
   const headers = new Headers(who.headers);
@@ -52,10 +53,11 @@ export async function mcpCaller(req: Request, person: boolean, byToken: (req: Re
 }
 
 /**
- * API トークンを併せて送る要求と、action の中継を通った要求（コンテナの Claude Code が本人のログインを預けたサーバを呼ぶ道）には、
- * 本人のログインでも管理の道具を出さない
+ * コンテナから断れる形で届いた要求にだけ出す（lib/egress-block.ts の isAdminRequest）。公開先が分からない導入にも出さない。API トークンを併せて送る要求と、action の中継を通った要求（コンテナの
+ * Claude Code が本人のログインを預けたサーバを呼ぶ道と、コンテナから公開先へ送り直した要求）にも出さない
  */
-const mayAdminister = (req: Request) => !req.headers.has(GATEWAY_HEADER) && !/^Bearer\s+yon_/i.test(req.headers.get("authorization") ?? "");
+const mayAdminister = (req: Request, ownOrigin: unknown) =>
+  isAdminRequest(req, ownOrigin) && !req.headers.has(GATEWAY_HEADER) && !/^Bearer\s+yon_/i.test(req.headers.get("authorization") ?? "");
 
 const repo = z.string().regex(/^[\w.-]+\/[\w.-]+$/, "owner/repo").describe("GitHub repository as owner/repo");
 const id = z.string().regex(/^r_[a-z0-9]{6,20}$/, "r_…").describe("Run id, such as r_abc123");
