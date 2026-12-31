@@ -267,7 +267,7 @@ t3 0.1.16のDOMの形に頼っている。版を上げるときは`scripts/chat-
 t3のMCPの`t3_thread_organize`は、外から発行できるトークンではfull-accessのスレッドを断る。そこで、t3の画面が使っている`/ws?orchestrationProtocol=2`に、画面の中継と同じbearerで送る。文書に無い口で、t3 v0.1.16で確かめた。
 
 - 送る命令は`thread.archive`に固定し、スレッドのidは要求の本文ではなく控えから取る
-- 呼ぶのは、使う人が戻したときの2つの道（`POST /action/api/links/revert`と確認画面のフォーム）だけである。別のサイトからのPOSTは断る。コンテナの中の道具、`/api/runs`、`/api/mcp`からは届かない
+- 呼ぶのは、使う人が戻すときの3つの道（`POST /action/api/links/revert`、確認画面のフォーム、`/api/mcp`の`revert_conversation_link`）だけである。別のサイトからのPOSTは断る。`revert_conversation_link`は本人の接続にだけ出る（docs/06）。コンテナの中の道具、`/api/runs`、APIトークンの接続からは届かない
 - t3の版を上げるときは`scripts/project-link-check.sh`を流す。この口が変わっていれば失敗する
 
 ## 履歴

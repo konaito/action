@@ -65,7 +65,7 @@ const KEY_CODES = ``;
 const CONNECTION_CODES = `api_token_ambiguous mcp_entry_name_taken mcp_entry_url_secret`;
 
 // 履歴の会話、つなぎ、変更の案
-const HISTORY_CODES = ``;
+const HISTORY_CODES = `history_open_failed link_target_required`;
 
 test("API の code は変わらない", () => {
   const codes = [CODES, CONTAINER_CODES, SETTING_CODES, KEY_CODES, CONNECTION_CODES, HISTORY_CODES].join(" ");
