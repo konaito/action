@@ -62,7 +62,25 @@ PR への続き（`pr`、`text`）は受けない。任意の文を full-access 
 
 #### GitHub と Claude の鍵
 
-まだ無い。
+| 名前 | 働き | 引数 |
+| --- | --- | --- |
+| `list_github_repos` | 預かったトークンで読める repo の一覧（トークンごとに300件まで）と、読めなかったトークンの理由。呼ぶたびに GitHub に聞く | なし |
+| `open_github_repo` | 画面の「開く」と同じ関数で、専用の台に repo を開く。コンテナを起こし、すぐ返る | `repo` |
+| `get_repo_opening` | 最後に開いた repo の状態（`queued`、`opening`、`ready`、`failed`）と理由 | なし |
+| `get_saved_keys` | Claude の鍵の種類と保存した時刻。GitHub のトークンごとの owner、種類、既定かどうか、保存した時刻 | なし |
+| `get_github_token_entry_link` | 持ち主がトークンを入れる欄を開く URL を返す | `owner`（任意） |
+| `get_claude_key_entry_link` | 持ち主が Claude の鍵を入れる欄を開く URL を返す | なし |
+| `set_default_github_token` | repo が分からないときに使うトークンを選び直す | `owner` |
+| `delete_github_token` | トークンを1本消す。取り消せない | `owner` |
+| `delete_claude_key` | Claude の鍵を消し、動いているコンテナを止める。取り消せない | なし |
+
+- 鍵とトークンの値は、引数で受けず、一部も返さない。保存は `…_entry_link` が返す `enterAt` を持ち主が開き、画面の欄に入れる。AI は `get_saved_keys` の `savedAt` が新しくなったことで、保存を確かめる
+- トークンは owner（GitHub の個人か organization の名前）で指す。owner を決めずに入れたトークンは `*` で指す。owner は省けないので、引数の抜けで `*` のトークンが消えることはない
+- owner は repo の名前の前半と同じ値なので返す。トークンの持ち主のアカウント名は返さない。fine-grained のトークンを owner 無しで保存すると、owner が持ち主のアカウント名になるので、この場合は答えに名前が出る
+- 変更の記録の `name` は、トークンの owner（か `*`）と、Claude の鍵では `claude-key` である。`open_github_repo` は `repo` を残す
+- 無いトークンや鍵の削除と、すでに既定のトークンを選ぶ呼び出しは、何もしないので記録しない。開いている途中の同じ repo の呼び直しも同じである
+
+画面の欄を開く URL は `/action?enter=<欄の名前>` の形で、秘密でない欄の値だけを足せる（GitHub のトークンは `gh-owner`）。画面は `lib/page.ts` の `ENTRIES` にある欄だけを開いてフォーカスし、秘密の値を URL から読まず、何も送らない。欄を足すときは `ENTRIES` に1行足し、URL は `lib/mcp-tools/keys.ts` の `entryUrl` で作る。
 
 #### 外部の MCP と API トークン
 
@@ -265,11 +283,11 @@ t3 の画面の端末で流す。
 
 | 画面の操作 | MCP の道具 |
 | --- | --- |
-| GitHub の repo の一覧、repo を開く | 後で足す |
-| GitHub のトークンの既定を替える、消す | 後で足す |
-| GitHub のトークンを保存する | 足さない。値が秘密なので、画面の欄を開く URL を返す道具を後で足す |
-| Claude の鍵を消す | 後で足す |
-| Claude の鍵を保存する | 足さない。値が秘密なので、同じく URL を返す |
+| GitHub の repo の一覧、repo を開く | `list_github_repos`、`open_github_repo`、`get_repo_opening` |
+| GitHub のトークンの既定を替える、消す | `set_default_github_token`、`delete_github_token` |
+| GitHub のトークンを保存する | 値が秘密なので道具では保存しない。`get_github_token_entry_link` が欄を開く URL を返し、`get_saved_keys` で確かめる |
+| Claude の鍵を消す | `delete_claude_key` |
+| Claude の鍵を保存する | 同じく `get_claude_key_entry_link` が URL を返し、`get_saved_keys` で確かめる |
 
 #### 外部の MCP と API トークン
 
