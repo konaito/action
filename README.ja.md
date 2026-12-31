@@ -302,7 +302,7 @@ curl -X POST https://<自分のホスト>/api/runs/r_…/messages -H … -d '{"t
 
 ### ClaudeからMCPで使う
 
-同じrunを、リモートのMCPサーバ`https://<自分のホスト>/api/mcp`からも使えます。道具は`create_run`、`list_runs`、`get_run`、`cancel_run`の4つです。claude.ai、Claudeのスマホのアプリ、Claude Codeからrunを頼めます。OAuthのサーバはCloudflare Accessなので、つなげるのはAccessの方針に入れた人だけです。ヘッダでつなぐ形は、Claude Codeで確かめました。claude.aiとスマホのアプリからつなぐことは、まだ試していません。読むだけの道具も3つあります。`list_sessions`と`get_session`は過去のセッションの題、repo、ブランチ、状態、PR、つながるrunを返し、会話の本文は返しません。`get_status`は、コンテナが動いているか、次に止まる時刻、今月のコンテナの時間、順番待ちのrun、Claudeの利用上限を返します。詳しくは[docs/06-mcp.md](docs/06-mcp.md)にあります。
+同じrunを、リモートのMCPサーバ`https://<自分のホスト>/api/mcp`からも使えます。道具は`create_run`、`list_runs`、`get_run`、`cancel_run`の4つです。claude.ai、Claudeのスマホのアプリ、Claude Codeからrunを頼めます。OAuthのサーバはCloudflare Accessなので、つなげるのはAccessの方針に入れた人だけです。ヘッダでつなぐ形は、Claude Codeで確かめました。claude.aiとスマホのアプリからつなぐことは、まだ試していません。読むだけの道具も3つあります。`list_sessions`と`get_session`は過去のセッションの題、repo、ブランチ、状態、PR、つながるrunを返し、会話の本文は返しません。`get_status`は、コンテナが動いているか、次に止まる時刻、今月のコンテナの時間、順番待ちのrun、Claudeの利用上限を返します。本人のログインでつないだとき（APIトークンではないとき）は、道具が5つ増えます。`start_task_run`は`.action/tasks.json`に書いた命令を始め、`list_repo_env`、`set_repo_env`、`delete_repo_env`はrepoの環境変数を扱い、`list_audit_log`は道具が変えたことを返します。秘密の値は道具に渡しません。`set_repo_env`は、`/action`の画面の欄を開くURLを返します。詳しくは[docs/06-mcp.md](docs/06-mcp.md)にあります。
 
 最初に1回だけ用意します。
 

@@ -2,7 +2,7 @@ import { beforeAll, expect, mock, test } from "bun:test";
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT, type JWTVerifyGetKey } from "jose";
 import { inspect, type AccessEnv } from "../lib/access";
 import { sessionsView, type Session } from "../lib/history";
-import { mcpCaller, serveMcp, type MetaBackend, type RunsBackend } from "../lib/mcp";
+import { mcpCaller, serveMcp, type McpBackend, type MetaBackend, type RunsBackend } from "../lib/mcp";
 import { msg } from "../lib/messages";
 import { foreignOrigin, relayable } from "../lib/proxy";
 import gate from "../middleware/01.access";
@@ -53,7 +53,12 @@ const failedSession: Session = { ...session, threadId: "api-2", title: "失敗",
 const failedRun: Run = { ...run, id: "r_failed1", state: "failed", threadId: "api-2", error: { kind: "no-pr", message: msg("run_without_pr") } };
 const scopes: Record<string, TokenScope> = { oauth: PERSON_SCOPE, t_1: scopeOf({ allow: ["me/*"] }) };
 let stored: Session[] = [session];
-const backend: RunsBackend & MetaBackend = {
+const backend: RunsBackend & MetaBackend & McpBackend = {
+  repoEnvs: async () => [],
+  setRepoEnv: async () => ({ ok: true, applied: true, continued: 0 }),
+  deleteRepoEnv: async () => ({ ok: true }),
+  auditLog: async () => [],
+  recordAudit: async () => {},
   createRun: async (...a) => (calls.push(["create", ...a]), a[0].repo === "me/closed" ? { status: 409, error: msg("issue_closed", { issue: 1 }) } : { status: 202, run }),
   runs: async (q) => (calls.push(["list", q]), [run]),
   run: async (id) =>
@@ -83,7 +88,7 @@ const backend: RunsBackend & MetaBackend = {
 };
 
 /** 本番と同じ順で、Access の JWT、API トークン、道具の順に通す */
-async function send(o: { jwt?: string; headers?: Record<string, string>; body?: object; method?: string; path?: string; env?: AccessEnv } = {}): Promise<Response> {
+async function send(o: { jwt?: string; headers?: Record<string, string>; body?: object; method?: string; path?: string; env?: AccessEnv; own?: string } = {}): Promise<Response> {
   const { caller } = await import("../lib/runs-auth");
   const method = o.method ?? "POST";
   const req = new Request(HOST + (o.path ?? "/api/mcp"), {
@@ -94,7 +99,7 @@ async function send(o: { jwt?: string; headers?: Record<string, string>; body?: 
   const v = await inspect(req, o.env ?? env, keys);
   if (v.no) return new Response(v.no.text, { status: v.no.status, headers: v.no.headers });
   if (foreignOrigin(req)) return new Response("cross-origin request refused", { status: 403 });
-  const who = await mcpCaller(req, v.person, caller);
+  const who = await mcpCaller(req, v.person, o.own ?? HOST, caller);
   return who instanceof Response ? who : serveMcp(req, who, backend);
 }
 /** 2025年版の返事は1件だけの SSE、2026年版は JSON で来る */
@@ -146,6 +151,14 @@ test("MCP の Access アプリの JWT は、/api/mcp の外では断る", async 
 test("mcpAud を書くまで、/api/mcp は誰にも開かない", async () => {
   for (const aud of [AUD, RUNS_AUD, MCP_AUD]) expect((await send({ jwt: await jwt(PERSON, aud), env: { ...env, CF_ACCESS_MCP_AUD: "" } })).status).toBe(403);
 });
+test("公開先が分からない導入と、公開先でないホストで受けた要求には、管理の道具を出さない", async () => {
+  const { caller } = await import("../lib/runs-auth");
+  const req = new Request(`${HOST}/api/mcp`, { method: "POST" });
+  for (const [own, admin] of [[HOST, true], ["", false], [undefined, false], ["https://other.example.com", false]] as const) {
+    expect([own, await mcpCaller(req, true, own, caller)]).toEqual([own, expect.objectContaining({ admin })]);
+  }
+});
+
 test("別のサイトのページからは、本人の Cookie があっても送れない", async () => {
   const t = await jwt(PERSON);
   for (const origin of ["https://evil.example", "null"]) expect((await send({ jwt: t, headers: { origin } })).status).toBe(403);
@@ -169,14 +182,20 @@ test("/api/mcp の下は t3 へ中継しない", () => {
   for (const p of ["/api/mcpx", "/mcp"]) expect(relayable(p)).toBe(true);
 });
 
-test("initialize と道具の一覧。run の4つと、読むだけの3つ。セッションを持たない", async () => {
+test("initialize と道具の一覧。本人には管理の道具も出す。セッションを持たない", async () => {
   const t = await jwt(PERSON);
   const init = await send({ jwt: t, body: { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } } } });
   expect(init.headers.get("mcp-session-id")).toBeNull();
   expect(init.headers.get("cache-control")).toBe("no-store");
   expect((await message(init)).result.serverInfo.name).toBe("action");
   const list = await message(await send({ jwt: t }));
-  expect(list.result.tools.map((x: any) => x.name)).toEqual(["create_run", "list_runs", "get_run", "cancel_run", "list_sessions", "get_session", "get_status"]);
+  const base = ["create_run", "list_runs", "get_run", "cancel_run", "list_sessions", "get_session", "get_status"];
+  expect(list.result.tools.map((x: any) => x.name)).toEqual([...base, "start_task_run", "list_repo_env", "set_repo_env", "delete_repo_env", "list_audit_log"]);
+  // サービストークンと yon_ の接続と、本人のログインに yon_ を併せた要求は、run と読むだけの道具のまま
+  for (const claims of [SERVICE, PERSON]) {
+    const limited = await message(await send({ jwt: await jwt(claims), headers: bearer(live) }));
+    expect(limited.result.tools.map((x: any) => x.name)).toEqual(base);
+  }
   for (const t of list.result.tools.filter((x: any) => ["list_sessions", "get_session", "get_status"].includes(x.name))) expect(t.annotations.readOnlyHint).toBe(true);
   expect((await send({ jwt: t, method: "GET" })).status).toBe(405);
 });

@@ -2,7 +2,7 @@
 // 上流の応答の文は、エラーにもログにも入れない。渡したトークンが混ざることがあるため
 import { Client, SdkHttpError, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { CLIENT_INFO } from "./mcp-gateway";
-import { isToolName, MAX_TOOLS, type McpTool } from "./mcp-servers";
+import { GATEWAY_HEADER, isToolName, MAX_TOOLS, type McpTool } from "./mcp-servers";
 import { msg, type Msg } from "./messages";
 
 export type Discovered = { ok: true; tools: Pick<McpTool, "name" | "readOnly">[] } | { ok: false; error: Msg };
@@ -18,6 +18,7 @@ export async function discoverTools(url: string, token: string, send: typeof fet
       if (init?.method === "GET") return new Response(null, { status: 405 });
       const headers = new Headers(init?.headers);
       headers.set("authorization", `Bearer ${token}`);
+      headers.set(GATEWAY_HEADER, "1");
       const r = await send(url, { ...init, headers, redirect: "manual", signal: deadline });
       if (!r.ok) status = r.status;
       return r;

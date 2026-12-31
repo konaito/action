@@ -5,7 +5,7 @@ import { mcpCaller, serveMcp } from "../../lib/mcp";
 import { caller } from "../../lib/runs-auth";
 
 const mcp = defineHandler(async (c) => {
-  const who = await mcpCaller(c.req.raw, c.get("person"), caller);
+  const who = await mcpCaller(c.req.raw, c.get("person"), (c.env as { PUBLIC_ORIGIN?: string }).PUBLIC_ORIGIN, caller);
   return who instanceof Response ? who : serveMcp(c.req.raw, who, workspace());
 });
 

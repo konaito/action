@@ -6,6 +6,11 @@ import type { OAuthTarget } from "./mcp-oauth";
 
 /** コンテナの中だけで通じる架空のホスト。外の DNS には無い。lib/egress-intercept.ts が Worker に回す */
 export const MCP_GATEWAY_HOST = "mcp-gateway.internal";
+/**
+ * 中継が上流への要求に付ける印。コンテナの要求のヘッダは転送せずに組み直すので、コンテナからは外せない。
+ * /api/mcp はこの印の付いた要求に管理の道具を出さない
+ */
+export const GATEWAY_HEADER = "x-action-gateway";
 export const MAX_SERVERS = 20;
 export const MAX_TOOLS = 500;
 export const KEEP_CALLS = 100;
@@ -79,6 +84,11 @@ export function parseUrl(input: unknown): string | { error: Msg } {
   }
   if (u.protocol !== "https:" || u.username || u.password || u.hash || !HOST.test(u.hostname) || /\.(internal|local|localhost)$/.test(u.hostname)) return bad;
   return u.href;
+}
+
+/** この action 自身を指すか。ownOrigin は PUBLIC_ORIGIN で、空なら分からないので false */
+export function isOwnHost(url: string, ownOrigin: string): boolean {
+  return ownOrigin !== "" && new URL(url).hostname === new URL(ownOrigin).hostname;
 }
 
 const CLIENT_VALUE = /^[\x21\x23-\x5b\x5d-\x7e]{1,512}$/;

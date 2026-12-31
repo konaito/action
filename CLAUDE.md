@@ -54,6 +54,7 @@ T3 Code（t3）とClaude Codeのコンテナを、VoidのアプリとしてCloud
 - 決まった命令のrun（`{repo, task}`）は、repoの既定のブランチの`.action/tasks.json`に書いた命令だけを走らせる（docs/04の「決まった命令のrun」）。決まりは`lib/runs.ts`の`parseTasksFile`、コンテナの台本は`container/task.mjs`にある。t3のスレッドを作らず、issueに書かない。Claudeの利用上限で止めるのは`claude`が`true`のtaskだけにする（`usesClaude`）
 - 隔離したrun（`tasks.json`の`isolated`、docs/03の「隔離した台」）の台は、id（`lib/fleet.ts`の`isIsolatedUnit`）だけで見分ける。値を付けるのは、そのrepoのcloneとfetch、`claude`が`true`のときのClaudeだけである。台に配るもの、台から受けるもの、値を付ける道、外部のMCPを足すときは、この台を除くかを決め、`test/isolated/isolated-units-flow.ts`に足す。`input`の値を、記録、応答、ログ、エラーの文に出さない
 - 外へ出すMCPは`/api/mcp`（`lib/mcp.ts`、`docs/06-mcp.md`）。ホストの`/mcp`はt3のもの。OAuthはAccessのManaged OAuthに任せ、`/api/mcp`のアプリだけで有効にする。画面と`/api/runs`のアプリで有効にすると、未認証の応答が変わる
+- `/api/mcp`の管理の道具（`lib/mcp-tools/`、docs/06）は、本人のログインと分かった接続にだけ登録する（`lib/mcp.ts`の`mayAdminister`）。道具は秘密の値を受けず、画面の欄を開くURLを返す。変えた道具は変更の記録（`lib/mcp-audit.ts`）に残し、値と`input`は入れない。道具を足すときは、注釈と説明を付け、docs/06の対応の表と「コンテナから届かないこと」を見る。中継の印（`GATEWAY_HEADER`）を外さない
 - コンテナのclaudeが使う外部のMCPは`lib/mcp-gateway.ts`が中継する（`docs/07-mcp-gateway.md`）。上流のURLとトークンを持つのはWorkerだけで、コンテナには名前と架空のホストだけを置く。届いた本文とヘッダは転送せず、検査した値から組み直す。通すmethodを足すときは、道具の許可リストを通らない口にならないかを見る。runが動いている間は、runに許したサーバだけを通す
 - OAuthでログインする外部のMCPは`lib/mcp-sign-in.ts`と`lib/mcp-oauth.ts`が扱う。更新は呼び出しのときだけ、サーバごとに1つずつ行う。同じrefresh tokenを2回送ると、ログインごと取り消すサービスがある
 

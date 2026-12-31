@@ -117,6 +117,7 @@ import {
   type StoredLink,
 } from "../lib/links";
 import { McpRegistry } from "../lib/mcp-registry";
+import { addAudit, readAudit, type AuditEntry } from "../lib/mcp-audit";
 import type { McpCall } from "../lib/mcp-servers";
 import { AppError, msg, textOf, type Code, type Text } from "../lib/messages";
 import { markParked, parkedFor, Parking, rootOfRepo } from "../lib/parked";
@@ -729,6 +730,8 @@ class WorkspaceObject extends DurableObject<Env> {
     this.env.AGENT_CLOUD_SECRET,
     async () => (await this.activeRuns()).filter((r) => r.state !== "queued").map((r) => ({ id: r.id, container: placeOf(r) })),
     (p) => this.ctx.waitUntil(p),
+    undefined,
+    String(this.env.PUBLIC_ORIGIN ?? ""),
   );
 
   listMcp() {
@@ -1501,6 +1504,13 @@ class WorkspaceObject extends DurableObject<Env> {
     const out: Record<string, string> = {};
     for (const [name, v] of Object.entries(e.vars)) out[name] = await open(v.box, this.env.AGENT_CLOUD_SECRET, "repo-env");
     return out;
+  }
+
+  async recordAudit(entry: Omit<AuditEntry, "at">) {
+    await addAudit(this.kv, entry);
+  }
+  async auditLog(limit: number) {
+    return readAudit(this.kv, limit);
   }
 
   /** 画面に返す一覧。名前と時刻だけ */

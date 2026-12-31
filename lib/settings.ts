@@ -87,7 +87,8 @@ export function voidConfig(s: Settings): Parameters<typeof defineConfig>[0] {
     },
     worker: {
       compatibility_date: "2026-12-01",
-      compatibility_flags: ["nodejs_compat"],
+      // global_fetch_strictly_public は、コンテナから公開先への要求を Worker が送り直すときに、Access を通すため（lib/egress-block.ts）
+      compatibility_flags: ["nodejs_compat", "global_fetch_strictly_public"],
       vars: {
         // Access アプリの値。秘密ではない。空なら middleware が全部を断る
         CF_ACCESS_TEAM_DOMAIN: s.access?.teamDomain ?? "",

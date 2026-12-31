@@ -106,17 +106,18 @@ async function interceptProps(name: string | undefined) {
   const props: unknown[] = [];
   const ctx = {
     id: { name },
-    container: { interceptOutboundHttps: async (host: string) => void hosts.push(host) },
+    container: { interceptOutboundHttps: async (host: string) => void hosts.push(host), interceptOutboundHttp: async (host: string) => void hosts.push(host) },
     exports: { default: (o: { props: unknown }) => (props.push(o.props), {}) },
   };
   const logged = spyOn(console, "log").mockImplementation(() => {});
   try {
-    await (VoidPlatformSandbox.prototype as unknown as { beforeStart(this: unknown): Promise<void> }).beforeStart.call({ ctx });
+    await (VoidPlatformSandbox.prototype as unknown as { beforeStart(this: unknown): Promise<void> }).beforeStart.call({ ctx, env: { PUBLIC_ORIGIN: "https://action.example.com" } });
     expect(logged.mock.calls).toEqual([[JSON.stringify({ egress: "intercept", container: name ?? null })]]);
   } finally {
     logged.mockRestore();
   }
-  expect(hosts.length).toBeGreaterThan(0);
+  expect(hosts).toContain("github.com");
+  expect(hosts).toContain("action.example.com");
   expect(props.length).toBe(1);
   return props[0];
 }

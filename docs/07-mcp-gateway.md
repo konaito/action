@@ -190,6 +190,8 @@ Googleのサーバは、方針によって、道具の呼び出しの途中で�
 
 `managed-settings.json`には`disableClaudeAiConnectors: true`も入れた。コンテナの中で本人がClaude.aiにログインしても、claude.aiに登録したコネクタは使わない。
 
+`deniedMcpServers`は、道が`/api/mcp`のサーバを断る。コンテナの中のClaude Codeが、action自身の`/api/mcp`にOAuthでログインして使わないようにするためである（docs/06の「コンテナから届かないこと」）。
+
 ## APIのrunとの区別
 
 Workerは、どのコンテナからの要求かは見分けられる。SandboxのDurable Objectがinterceptを登録するときに、自分の名前（コンテナのid）をpropsに入れるためである（`lib/egress-intercept.ts`）。propsは登録のときにDurable Objectが決め、コンテナが送る要求の中には無い。同じコンテナの中のどのスレッドからの要求かは、見分けられない。どの会話も同じ利用者で動き、スレッドのidのヘッダも目印も偽れるためである。そこで、要求の中身ではなく、コンテナと時期で分ける（#46）。
