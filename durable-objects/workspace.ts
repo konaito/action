@@ -2091,7 +2091,7 @@ class WorkspaceObject extends DurableObject<Env> {
     const refused = refuseRun(await this.scopeOfToken(tokenId), { repo: r.repo });
     return refused ? { status: 403, error: refused } : { status: 200, run: r };
   }
-  /** 決まった命令の run の出力の末尾。run の記録と別の鍵に置き、GET /api/runs/:id と run の画面（taskRunView）だけが読む。終わる前と、ほかの種類の run は null */
+  /** 決まった命令の run の出力の末尾。run の記録と別の鍵に置き、GET /api/runs/:id、run の画面（taskRunView）、本人の接続の MCP の get_run_output だけが読む。終わる前と、ほかの種類の run は null */
   async runOutput(id: string, tokenId: string): Promise<TaskOutput | null> {
     const r = await this.run(id, tokenId);
     return r.status === 200 && r.run.kind === "task" ? ((await this.kv.get<TaskOutput>(outputKey(id))) ?? null) : null;

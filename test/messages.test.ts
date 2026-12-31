@@ -44,14 +44,32 @@ mcp_oauth_unreachable mcp_oauth_unreadable mcp_oauth_unsupported mcp_oauth_url_r
 mcp_server_token_invalid mcp_server_token_refused mcp_server_too_many_tools mcp_server_tools_invalid mcp_server_unreachable mcp_server_url_invalid mcp_server_url_own month_limit container_limit container_id_invalid environment_conflict new_invalid no_route not_running pr_from_fork pr_invalid pr_not_found pr_nothing_to_fix pr_only_fields pr_session_not_found
 parked_exists parked_missing parked_restore_failed parked_verify_failed
 queue_full relay_code_refused repo_archived repo_busy repo_invalid repo_container_limit repo_month_limit repo_open_interrupted repo_open_stopped repo_required run_cancelled run_ended run_exists run_target_issue run_target_task github_file_unreadable task_invalid task_not_found task_exit task_input_missing task_timeout task_spawn_failed task_too_large task_lost task_needs_env
-run_follow_up_failed run_issue_closed run_needs_input run_no_pr run_no_thread run_not_found run_pr_missing run_start_failed
+run_follow_up_failed run_issue_closed run_needs_input run_no_pr run_no_thread run_not_found run_not_task run_pr_missing run_start_failed
 run_queue_timeout run_start_interrupted run_thread_stopped run_timeout run_timeout_unreadable run_without_pr run_without_pr_reply save_failed secret_invalid
 change_arguments_invalid change_empty change_form_invalid change_model_invalid change_not_found change_raise_too_high change_stale change_too_many
 session_gone session_not_found settings_chat_container_limit sha_invalid source_invalid state_invalid stopped stopped_boot_failed stopped_by_user stopped_disabled stopped_idle
 stopped_env_conflict stopped_key_changed stopped_lost stopped_month_limit stopped_run_ended stopped_session_limit stopping t3_mcp_error t3_mcp_failed t3_mcp_status
 t3_mcp_unauthorized t3_thread_id_missing t3_token_rejected text_invalid thread_id_invalid unknown_field unknown_reason url_invalid`;
+// MCP の道具の群が足す code。群ごとに、自分の定数の中だけに書く
+
+// コンテナ
+const CONTAINER_CODES = ``;
+
+// 設定、既定のモデル、鍵の有無
+const SETTING_CODES = ``;
+
+// GitHub と Claude の鍵
+const KEY_CODES = ``;
+
+// 外部の MCP と API トークン
+const CONNECTION_CODES = ``;
+
+// 履歴の会話、つなぎ、変更の案
+const HISTORY_CODES = ``;
+
 test("API の code は変わらない", () => {
-  expect(Object.keys(TABLES.ERRORS).sort()).toEqual(CODES.split(/\s+/).sort());
+  const codes = [CODES, CONTAINER_CODES, SETTING_CODES, KEY_CODES, CONNECTION_CODES, HISTORY_CODES].join(" ");
+  expect(Object.keys(TABLES.ERRORS).sort()).toEqual(codes.split(/\s+/).filter(Boolean).sort());
   for (const k of Object.keys(TABLES.ERRORS)) expect(k).toMatch(/^[a-z0-9_]+$/);
 });
 

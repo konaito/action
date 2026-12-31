@@ -3,6 +3,8 @@ import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT, type JWTVerifyG
 import { inspect, type AccessEnv } from "../lib/access";
 import { sessionsView, type Session } from "../lib/history";
 import { mcpCaller, serveMcp, type McpBackend, type MetaBackend, type RunsBackend } from "../lib/mcp";
+import { adminTools, type AdminBackend } from "../lib/mcp-tools";
+import type { Kit } from "../lib/mcp-tools/kit";
 import { msg } from "../lib/messages";
 import { foreignOrigin, relayable } from "../lib/proxy";
 import gate from "../middleware/01.access";
@@ -53,11 +55,8 @@ const failedSession: Session = { ...session, threadId: "api-2", title: "失敗",
 const failedRun: Run = { ...run, id: "r_failed1", state: "failed", threadId: "api-2", error: { kind: "no-pr", message: msg("run_without_pr") } };
 const scopes: Record<string, TokenScope> = { oauth: PERSON_SCOPE, t_1: scopeOf({ allow: ["me/*"] }) };
 let stored: Session[] = [session];
-const backend: RunsBackend & MetaBackend & McpBackend = {
-  repoEnvs: async () => [],
-  setRepoEnv: async () => ({ ok: true, applied: true, continued: 0 }),
-  deleteRepoEnv: async () => ({ ok: true }),
-  auditLog: async () => [],
+// 管理の道具の backend は、ここでは呼ばないので持たない。群ごとの試験は test/isolated/ にある
+const fake: RunsBackend & MetaBackend & Pick<McpBackend, "recordAudit"> = {
   recordAudit: async () => {},
   createRun: async (...a) => (calls.push(["create", ...a]), a[0].repo === "me/closed" ? { status: 409, error: msg("issue_closed", { issue: 1 }) } : { status: 202, run }),
   runs: async (q) => (calls.push(["list", q]), [run]),
@@ -86,6 +85,7 @@ const backend: RunsBackend & MetaBackend & McpBackend = {
   status: async () => status,
   defaultModel: async () => null,
 };
+const backend = fake as McpBackend;
 
 /** 本番と同じ順で、Access の JWT、API トークン、道具の順に通す */
 async function send(o: { jwt?: string; headers?: Record<string, string>; body?: object; method?: string; path?: string; env?: AccessEnv; own?: string } = {}): Promise<Response> {
@@ -190,7 +190,8 @@ test("initialize と道具の一覧。本人には管理の道具も出す。セ
   expect((await message(init)).result.serverInfo.name).toBe("action");
   const list = await message(await send({ jwt: t }));
   const base = ["create_run", "list_runs", "get_run", "cancel_run", "list_sessions", "get_session", "get_status"];
-  expect(list.result.tools.map((x: any) => x.name)).toEqual([...base, "start_task_run", "list_repo_env", "set_repo_env", "delete_repo_env", "list_audit_log"]);
+  const admin = adminTools({} as Kit, {} as AdminBackend).map((x) => x.name);
+  expect(list.result.tools.map((x: any) => x.name)).toEqual([...base, ...admin]);
   // サービストークンと yon_ の接続と、本人のログインに yon_ を併せた要求は、run と読むだけの道具のまま
   for (const claims of [SERVICE, PERSON]) {
     const limited = await message(await send({ jwt: await jwt(claims), headers: bearer(live) }));

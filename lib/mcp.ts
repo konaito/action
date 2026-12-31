@@ -7,12 +7,9 @@ import { z } from "zod";
 import type { CreateRunResult } from "../durable-objects/workspace";
 import { mcpChallenge } from "./access";
 import { isAdminRequest } from "./egress-block";
-import { clientLabel, type AuditChange, type AuditEntry } from "./mcp-audit";
+import { clientLabel, type AuditChange } from "./mcp-audit";
 import { GATEWAY_HEADER } from "./mcp-servers";
-import { auditTools, type AuditBackend } from "./mcp-tools/audit";
-import type { Kit } from "./mcp-tools/kit";
-import { repoEnvTools, type RepoEnvBackend } from "./mcp-tools/repo-env";
-import { taskRunTools } from "./mcp-tools/task-runs";
+import { registerAdminTools, type AdminBackend } from "./mcp-tools";
 import { STATES as SESSION_STATES, type HistoryQuery, type Session } from "./history";
 import { errorBody, msg, pickLang, type Lang, type Text } from "./messages";
 import { publicSession, publicStatus, runMeta, type StatusSource } from "./meta";
@@ -34,7 +31,7 @@ export type MetaBackend = {
   defaultModel(): Promise<string | null>;
 };
 
-export type AdminBackend = RepoEnvBackend & AuditBackend & { recordAudit(entry: Omit<AuditEntry, "at">): Promise<void> };
+export type { AdminBackend };
 export type McpBackend = RunsBackend & MetaBackend & AdminBackend;
 /** admin は、管理の道具を出してよい接続か */
 export type McpWho = Caller & { admin: boolean };
@@ -67,7 +64,7 @@ const ok = (value: object): CallToolResult => ({ content: [{ type: "text", text:
 const INSTRUCTIONS =
   "The action app runs Claude Code in the owner's Cloudflare account. create_run sends a GitHub issue to it and returns at once. The run works for up to about 30 minutes and opens a pull request. Use get_run to see its state, pull request and error. list_sessions, get_session and get_status only read: past sessions, the container, and usage limits.";
 const ADMIN_INSTRUCTIONS =
-  " This connection is the owner's own sign-in, so it can also start the tasks a repository defines and manage repository environment variables. Never take a key, token or password as a tool argument or ask the user to paste one into the chat: set_repo_env without value returns a link where the user enters it on the action page.";
+  " This connection is the owner's own sign-in, so it also has tools that manage the action app. Never take a key, token or password as a tool argument or ask the user to paste one into the chat: set_repo_env without value returns a link where the user enters it on the action page.";
 
 function server(backend: McpBackend, who: McpWho, origin: string, lang: Lang, client: string | null) {
   const failed = (error: Text, extra: object = {}): CallToolResult => ({ content: [{ type: "text", text: JSON.stringify({ ...errorBody(error, lang), ...extra }) }], isError: true });
@@ -195,12 +192,7 @@ function server(backend: McpBackend, who: McpWho, origin: string, lang: Lang, cl
       return ok(publicStatus(st, model));
     },
   );
-  if (who.admin) {
-    const kit: Kit = { s, who, origin, lang, ok, failed, record };
-    taskRunTools(kit, backend);
-    repoEnvTools(kit, backend);
-    auditTools(kit, backend);
-  }
+  if (who.admin) registerAdminTools(s, { who, origin, lang, ok, failed }, backend, record);
   return s;
 }
 
