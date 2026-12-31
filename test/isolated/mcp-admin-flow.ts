@@ -1,74 +1,37 @@
 // MCP の管理の道具を、本物の台帳の Durable Object（偽のストレージ、コンテナ、GitHub）の上で呼ぶ
 import { beforeEach, expect, test } from "bun:test";
-import { api, everyStore, github, logs, put, reset, run, stored } from "./cluster";
-import { mcpCaller, serveMcp, type McpBackend, type McpWho } from "../../lib/mcp";
+import { api, github, logs, put, reset, run, stored } from "./cluster";
+import { ADMIN, answers, BASE, byToken, call, HOST, makeToken, PERSON, raw, refusal, tools, trace, value, type Who } from "./mcp-world";
 import { KEEP_AUDIT } from "../../lib/mcp-audit";
 import { GATEWAY_HEADER } from "../../lib/mcp-servers";
 
-const HOST = "https://action.example.com";
 const PLAIN = "https://api.example.com/v2";
 const SECRET = "sk-ant-oat01-" + "MARKS".repeat(8);
 const INPUT = "MARK-input-42";
-const ADMIN = ["start_task_run", "list_repo_env", "set_repo_env", "delete_repo_env", "list_audit_log"];
-const BASE = ["create_run", "list_runs", "get_run", "cancel_run", "list_sessions", "get_session", "get_status"];
-const backend = api as unknown as McpBackend;
 
 let yon = "";
 beforeEach(async () => {
   await reset({ MAX_CONTAINERS: "3" });
   github.tasksFile = JSON.stringify({ tasks: { plain: { command: ["true"], timeoutMinutes: 5 } } });
-  const made = await (api as unknown as { createApiToken(n: string, r: null, a: string[], t: boolean): Promise<{ value: string }> }).createApiToken("mcp", null, ["*"], true);
-  yon = made.value;
+  yon = await makeToken();
 });
+const token = () => byToken(yon);
 
-type Who = { person: boolean; headers?: Record<string, string> };
-const PERSON: Who = { person: true };
-const token = (): Who => ({ person: false, headers: { authorization: `Bearer ${yon}` } });
-
-const answers: string[] = [];
-async function raw(o: Who, body: string) {
-  const { caller } = await import("../../lib/runs-auth");
-  const req = new Request(`${HOST}/api/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", "user-agent": "claude-code/9.9 (me@example.com)", ...o.headers }, body });
-  const who = await mcpCaller(req, o.person, HOST, caller);
-  if (who instanceof Response) throw new Error(`refused: ${who.status}`);
-  const res = await serveMcp(req, who as McpWho, backend);
-  const text = await res.text();
-  answers.push(text);
-  return { status: res.status, text };
-}
-async function rpc(o: Who, method: string, params: object) {
-  const { text } = await raw(o, JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }));
-  return JSON.parse(/^data: (.+)$/m.exec(text)?.[1] ?? text) as any;
-}
-const call = (name: string, args: object, o: Who = PERSON) => rpc(o, "tools/call", { name, arguments: args });
-const value = async (name: string, args: object) => {
-  const r = (await call(name, args)).result;
-  expect(r.isError ?? false, r.content[0].text).toBe(false);
-  return r.structuredContent;
-};
-const refusal = async (name: string, args: object) => {
-  const r = (await call(name, args)).result;
-  expect(r.isError).toBe(true);
-  return JSON.parse(r.content[0].text);
-};
-const tools = async (o: Who) => (await rpc(o, "tools/list", {})).result.tools as { name: string; description?: string; annotations?: Record<string, unknown> }[];
 const saved = async () => (await value("list_repo_env", {})).repos.flatMap((e: any) => e.vars.map((v: any) => `${e.repo}:${v.name}`));
-const trace = () => JSON.stringify({ answers, logs, stores: everyStore() });
-
 test("本人の接続にだけ管理の道具が出る。API トークン、yon_ を併せた要求、中継を通った要求には出ず、呼んでも断る", async () => {
   expect((await tools(PERSON)).map((t) => t.name)).toEqual([...BASE, ...ADMIN]);
+  expect(ADMIN).toEqual(expect.arrayContaining(["start_task_run", "get_run_output", "list_repo_env", "set_repo_env", "delete_repo_env", "list_audit_log"]));
   const others: Who[] = [token(), { person: true, headers: { authorization: `Bearer ${yon}` } }, { person: true, headers: { [GATEWAY_HEADER]: "1" } }];
   expect((await api.setRepoEnv("octo/app", "REPORT_URL", PLAIN)).ok).toBe(true);
+  const changing: Record<string, object> = {
+    start_task_run: { repo: "octo/app", task: "plain" },
+    set_repo_env: { repo: "octo/app", name: "OTHER_URL", value: PLAIN },
+    delete_repo_env: { repo: "octo/app", name: "REPORT_URL" },
+  };
   for (const o of others) {
     expect((await tools(o)).map((t) => t.name)).toEqual(BASE);
-    for (const [name, args] of [
-      ["start_task_run", { repo: "octo/app", task: "plain" }],
-      ["list_repo_env", {}],
-      ["set_repo_env", { repo: "octo/app", name: "OTHER_URL", value: PLAIN }],
-      ["delete_repo_env", { repo: "octo/app", name: "REPORT_URL" }],
-      ["list_audit_log", {}],
-    ] as const) {
-      const r = await call(name, args, o);
+    for (const name of ADMIN) {
+      const r = await call(name, changing[name] ?? {}, o);
       expect(r.error?.message ?? r.result?.content?.[0]?.text).toContain("not found");
       expect(r.result?.structuredContent).toBeUndefined();
     }

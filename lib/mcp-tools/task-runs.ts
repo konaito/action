@@ -4,12 +4,14 @@ import { msg } from "../messages";
 import { parseRunRequest, publicRun } from "../runs";
 import type { RunsBackend } from "../mcp";
 import { looksLikeCredential } from "../secret-values";
-import { repoArg, type Kit } from "./kit";
+import { changed, repoArg, tool, type AdminTool, type Kit } from "./kit";
 
-export function taskRunTools({ s, who, origin, lang, ok, failed, record }: Kit, backend: Pick<RunsBackend, "createRun">) {
-  s.registerTool(
-    "start_task_run",
-    {
+export type TaskRunBackend = Pick<RunsBackend, "createRun">;
+
+export function taskRunTools({ who, origin, lang, ok, failed }: Kit, backend: TaskRunBackend): AdminTool[] {
+  return [
+    tool({
+      name: "start_task_run",
       title: "Start a task run",
       description:
         "Run one of the commands that the repository defines in .action/tasks.json on its default branch (the same as POST /api/runs with task). The command comes from that file, never from this call. It may change things outside the repository, such as sending mail or deploying. Returns immediately with a queued run; follow it with get_run.",
@@ -21,16 +23,15 @@ export function taskRunTools({ s, who, origin, lang, ok, failed, record }: Kit, 
         source: z.string().optional().describe("Short label to filter runs by later"),
       }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
-    },
-    async (args) => {
-      if (args.input !== undefined && looksLikeCredential(args.input)) return failed(msg("mcp_input_secret"));
-      const req = parseRunRequest(args, who.repo);
-      if ("error" in req) return failed(req.error);
-      const r = await backend.createRun(req, who.id, null);
-      const run = r.run && publicRun(r.run, origin, lang);
-      if (r.error || !run) return failed(r.error ?? `status ${r.status}`, run ? { run } : {});
-      await record({ tool: "start_task_run", repo: r.run!.repo, task: req.task, run: r.run!.id });
-      return ok({ run });
-    },
-  );
+      run: async (args) => {
+        if (args.input !== undefined && looksLikeCredential(args.input)) return failed(msg("mcp_input_secret"));
+        const req = parseRunRequest(args, who.repo);
+        if ("error" in req) return failed(req.error);
+        const r = await backend.createRun(req, who.id, null);
+        const run = r.run && publicRun(r.run, origin, lang);
+        if (r.error || !run) return failed(r.error ?? `status ${r.status}`, run ? { run } : {});
+        return changed({ repo: r.run!.repo, task: req.task, run: r.run!.id }, ok({ run }));
+      },
+    }),
+  ];
 }

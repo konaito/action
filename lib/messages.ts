@@ -232,6 +232,7 @@ const ERRORS = {
   // run を受け付けるとき
   mcp_issue_only: ["MCP accepts issues only. To continue a pull request, use POST /api/runs", "MCP で受けるのは issue だけです。PR への続きは POST /api/runs で送ってください"],
   run_not_found: ["That run does not exist", "その run はありません"],
+  run_not_task: ["Only task runs keep output. Read this run with get_run", "出力を残すのは決まった命令の run だけです。この run は get_run で読んでください"],
   issue_not_found: ["{repo}#{issue} was not found. The number is wrong, or the token has no access", "{repo} の #{issue} が見つかりません。番号が違うか、トークンに権限がありません"],
   pr_not_found: ["Pull request {repo}#{pr} was not found. The number is wrong, or the token has no access", "{repo} の PR #{pr} が見つかりません。番号が違うか、トークンに権限がありません"],
   repo_archived: ["{repo} is archived", "{repo} はアーカイブされています"],
@@ -365,6 +366,21 @@ const ERRORS = {
 
   // code の無い文（ほかの道具のエラーなど）に付ける code
   internal_error: ["{text}", "{text}"],
+
+  // ---- MCP の道具: コンテナ。この群の文は、次の行との間に足す
+  // ---- ここまで: コンテナ
+
+  // ---- MCP の道具: 設定、既定のモデル、鍵の有無。この群の文は、次の行との間に足す
+  // ---- ここまで: 設定、既定のモデル、鍵の有無
+
+  // ---- MCP の道具: GitHub と Claude の鍵。この群の文は、次の行との間に足す
+  // ---- ここまで: GitHub と Claude の鍵
+
+  // ---- MCP の道具: 外部の MCP と API トークン。この群の文は、次の行との間に足す
+  // ---- ここまで: 外部の MCP と API トークン
+
+  // ---- MCP の道具: 履歴の会話、つなぎ、変更の案。この群の文は、次の行との間に足す
+  // ---- ここまで: 履歴の会話、つなぎ、変更の案
 } as const satisfies Record<string, Pair>;
 
 /** /action の HTML の文。HTML の印を含む。値は差し込まない */

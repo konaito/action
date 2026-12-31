@@ -3,7 +3,8 @@
 export const KEEP_AUDIT = 200;
 const KEY = "mcpAudit";
 
-export type AuditChange = { tool: string; repo: string; name?: string; task?: string; run?: string };
+/** repo は、repo に結び付かない変更には無い。name は、環境変数、サーバ、設定など、変えた物の名前 */
+export type AuditChange = { tool: string; repo?: string; name?: string; task?: string; run?: string };
 /** via は、本人のログインなら "oauth"、API トークンならその id。client は User-Agent の先頭の語 */
 export type AuditEntry = AuditChange & { at: number; via: string; client: string | null };
 
