@@ -9,8 +9,6 @@ const HOLDER = "MARK-holder";
 const NAMES = [
   "list_github_repos",
   "open_github_repo",
-  "get_repo_opening",
-  "get_saved_keys",
   "get_github_token_entry_link",
   "get_claude_key_entry_link",
   "set_default_github_token",
@@ -45,7 +43,7 @@ test("道具が出て、読むだけかと取り消せないかが実物に合�
   expect(ADMIN).toEqual(expect.arrayContaining(NAMES));
   const listed = (await tools(PERSON)).filter((t) => NAMES.includes(t.name));
   expect(listed.filter((t) => t.annotations!.readOnlyHint).map((t) => t.name).sort()).toEqual(
-    ["get_claude_key_entry_link", "get_github_token_entry_link", "get_repo_opening", "get_saved_keys", "list_github_repos"],
+    ["get_claude_key_entry_link", "get_github_token_entry_link", "list_github_repos"],
   );
   expect(listed.filter((t) => t.annotations!.destructiveHint).map((t) => t.name).sort()).toEqual(["delete_claude_key", "delete_github_token", "set_default_github_token"]);
 });
@@ -59,16 +57,13 @@ test("repo の一覧は、読めなかったトークンの owner と理由を�
   expect(await audit()).toEqual([]);
 });
 
-test("保存した鍵の一覧は、owner、種類、既定、時刻だけを返す", async () => {
-  expect(await value("get_saved_keys", {})).toEqual({
-    claude: null,
-    github: [
-      { owner: "*", kind: "pat", isDefault: true, savedAt: 1 },
-      { owner: "Acme", kind: "fine-grained", isDefault: false, savedAt: 2 },
-    ],
-  });
+test("保存できたことは get_setup_state の savedAt で分かり、そこで読んだ owner で操作できる", async () => {
+  expect((await value("get_setup_state", {})).claude).toBeNull();
   await api.setKey({ kind: "setup-token", value: SECRET });
-  expect((await value("get_saved_keys", {})).claude).toEqual({ kind: "setup-token", savedAt: expect.any(Number) });
+  const state = await value("get_setup_state", {});
+  expect(state.claude).toEqual({ kind: "setup-token", savedAt: expect.any(Number) });
+  expect(state.github.map((t: any) => [t.owner, t.savedAt, t.isDefault])).toEqual([[null, 1, true], ["Acme", 2, false]]);
+  expect(await value("set_default_github_token", { owner: state.github[1].owner })).toEqual({ changed: true, owner: "Acme" });
   expect(said()).not.toContain("MARK");
 });
 
@@ -122,13 +117,12 @@ test("値を入れる欄の URL を返すだけで保存しない。値を引数
 });
 
 test("repo を開くと専用の台が起きて記録に残る。開いている途中の呼び直しは記録しない", async () => {
-  expect(await value("get_repo_opening", {})).toEqual({ opening: null });
   expect((await refusal("open_github_repo", { repo: "octo/.." })).code).toBe("repo_invalid");
   expect((await refusal("open_github_repo", { repo: "octo/missing" })).code).toBe("github_not_found");
   expect(await audit()).toEqual([]);
   const openAt = `${HOST}/action`;
   expect(await value("open_github_repo", { repo: "octo/app" })).toEqual({ accepted: true, repo: "octo/app", openAt });
-  expect((await value("get_repo_opening", {})).opening).toEqual({ repo: "octo/app", state: "queued", at: expect.any(Number), error: null });
+  expect((await value("get_setup_state", {})).repo).toEqual({ name: "octo/app", state: "queued", at: expect.any(Number), error: null });
   const unit = Object.keys(stored<Record<string, unknown>>("units") ?? {});
   expect(await value("open_github_repo", { repo: "OCTO/app" })).toEqual({ accepted: true, repo: "OCTO/app", openAt });
   expect(Object.keys(stored<Record<string, unknown>>("units") ?? {})).toEqual(unit);
