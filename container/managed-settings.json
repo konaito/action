@@ -1,6 +1,7 @@
 {
   "cleanupPeriodDays": 3650,
   "disableClaudeAiConnectors": true,
+  "deniedMcpServers": [{ "serverUrl": "*://*/api/mcp" }, { "serverUrl": "*://*/api/mcp/*" }, { "serverUrl": "*://*/api/mcp?*" }],
   "env": {
     "GIT_CONFIG_COUNT": "1",
     "GIT_CONFIG_KEY_0": "core.hooksPath",

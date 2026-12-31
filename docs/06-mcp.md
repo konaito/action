@@ -62,6 +62,8 @@ PR への続き（`pr`、`text`）は受けない。任意の文を full-access 
 
 MCP の道具で変えたことを、Durable Object に新しい順で200件まで残す。1件は、時刻、接続（本人のログインは `oauth`、API トークンはその id）、クライアント（`User-Agent` の先頭の語）、道具の名前、repo、変数名か task 名と run の id である。値、`input`、メールアドレスは残さない。
 
+`list_audit_log` は API トークンの id を返す。ほかの道具は返さないので、本人の接続だけに出す。
+
 対象は `create_run`、`cancel_run`、`start_task_run`、`set_repo_env`、`delete_repo_env` で、API トークンの接続の `create_run` と `cancel_run` も残す。変えなかった呼び出しと、画面や `/api/runs` からの変更は残さない。設定のチャットの「変更の案」（docs/11）とは別のものである。
 
 ## 認証
@@ -104,12 +106,15 @@ claude mcp add --transport http action https://<host>/api/mcp
 
 | 道 | 結果 | 確かめ方 |
 | --- | --- | --- |
-| 自分のホストの `/api/mcp` へ直接 HTTPS | 認証が無いので Access が断る。Worker が値を付けて中継するのは GitHub と Anthropic と中継の架空のホストだけで、自分のホストには何も付けない | `test/mcp-container-reach.test.ts`。本番のコンテナからは未確認 |
+| 自分のホストの `/api/mcp` へ直接 HTTPS | 認証が無いので Access が断る。Worker が受けて値を付けるのは GitHub と Anthropic と中継の架空のホストだけで、自分のホストへの通信は受けない | `test/mcp-container-reach.test.ts`、`test/egress.test.ts`。本番のコンテナからは未確認 |
 | 自分の `/api/mcp` を外部の MCP（docs/07）に登録し、本人のログインを預ける | 塞いだ。公開先（`PUBLIC_ORIGIN`）と同じホストは、登録も、ログインも、中継もしない。中継と道具の一覧の読み取りには `x-action-gateway` を付け、`/api/mcp` はこの印のある要求に管理の道具を出さない。コンテナの要求のヘッダは転送しないので、コンテナからは外せない | 試験。Access が印のヘッダを Worker まで通すことは、本番で未確認 |
-| コンテナの中で Claude.ai にログインし、claude.ai のコネクタを使う | Claude Code は `disableClaudeAiConnectors` でコネクタを読まない | 設定ファイルは `test/mcp-gateway.test.ts`。本物のログインでは未確認。Codex と agy に同じような口があるかは未確認。ログインの値を読んで Anthropic の口を直接呼ぶ道も未確認 |
-| コンテナの中で MCP の OAuth ログインをする（`claude mcp add` と `/mcp`、curl、`cloudflared access login`） | **塞いでいない。** 持ち主が、コンテナから出た URL を開いて Access で許可すると、トークンがコンテナに入る | コードを読んだ。実際には試していない |
+| コンテナの中で Claude.ai にログインし、claude.ai のコネクタを使う | Claude Code は `disableClaudeAiConnectors` でコネクタを読まない | 設定は試験。本物のログインでは未確認。ログインの値を読んで Anthropic の口を直接呼ぶ道は、塞いでいない（未確認） |
+| コンテナの Claude Code で MCP の OAuth ログインをする（`claude mcp add` と `/mcp`） | 塞いだ。`managed-settings.json` の `deniedMcpServers` で、道が `/api/mcp` のサーバを使わせない。どのホストにも当たるので、道が `/api/mcp` の他のサービスは、画面から登録して中継で使う | Claude Code 2.1.358 に同じ値を利用者の設定で渡し、`claude mcp add` が断ることを確かめた。コンテナの中では未確認 |
+| curl などで OAuth を手で行う、`cloudflared access login`、Codex と agy の MCP の設定 | **塞いでいない。** 持ち主が、コンテナから出た URL を開いて Access で許可すると、トークンがコンテナに入る | コードと文書を読んだ。実際には試していない |
 
 最後の道は、持ち主がコンテナから出た認可の URL を開かないことで防ぐ。コードで塞ぐには、コンテナから自分のホストへの通信を Worker で受けて断る方法がある。コンテナから `/api/runs` を呼ぶ使い方にも影響し、本番でしか確かめられないので、入れていない。
+
+別のホスト名（独自ドメインと別に開いた口など）で自分の `/api/mcp` を中継に登録した場合は、印があるので管理の道具は出ない。run と読むだけの道具は、本人の範囲（全部の repo）でコンテナから届く。この道は、管理の道具を足す前からある。
 
 ### 画面の操作と道具の対応
 
