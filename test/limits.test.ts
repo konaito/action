@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { checkOverrides, effectiveLimits, hourlyCost, LIMIT_KEYS, LIMIT_RANGE, monthlyCost, monthOf, readLimits, stopReason, turnSeenAt, usedMs, COSTLIER } from "../lib/limits";
+import { checkOverrides, effectiveLimits, hourlyCost, LIMIT_KEYS, LIMIT_RANGE, monthlyCost, monthOf, readLimits, stopReason, turnSeenAt, usedMs, COSTLIER, costlier } from "../lib/limits";
 import { codeOf } from "../lib/messages";
 import { containerLimit, runContainerLimit } from "../lib/limits";
 import { nextStep, pickNext, type Run } from "../lib/runs";
@@ -157,4 +157,12 @@ test("費用が増える向きは、全部の項目に決めてあり、docs/06 
   const words = { higher: "上げる", lower: "下げる", unknown: "どちらも" };
   const rows = Object.fromEntries([...doc.matchAll(/^\| `(\w+)` \| (上げる|下げる|どちらも) \|/gm)].map((m) => [m[1], m[2]]));
   expect(rows).toEqual(Object.fromEntries(LIMIT_KEYS.map((k) => [k, words[COSTLIER[k]]])));
+});
+
+test("向きが「下げる」の項目は下げる変更を、「どちらも」の項目はどの変更も、費用が増える向きに数える", () => {
+  const now = effectiveLimits({}, {});
+  const toward = { ...COSTLIER, idleMinutes: "lower" as const, runMinutes: "unknown" as const };
+  expect(costlier(now, { ...now, idleMinutes: 16, runMinutes: 30 }, toward)).toEqual([]);
+  expect(costlier(now, { ...now, idleMinutes: 14, runMinutes: 29 }, toward)).toEqual(["idleMinutes", "runMinutes"]);
+  expect(costlier(now, { ...now, runMinutes: 31 }, toward)).toEqual(["runMinutes"]);
 });

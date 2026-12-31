@@ -195,6 +195,10 @@ test("設定ファイルの値に戻すと上がる場合は、null でも reset
   expect(await value("set_container_settings", { limits: { idleMinutes: null } })).toMatchObject({ values: { idleMinutes: 15, monthlyHours: 100 } });
   expect(await value("reset_container_settings", {})).toMatchObject({ values: { monthlyHours: 40 }, saved: [] });
   expect(await value("reset_container_settings", {})).toMatchObject({ saved: [] });
+  expect((await audit()).slice(0, 2)).toEqual([
+    ["reset_container_settings", "monthlyHours"],
+    ["set_container_settings", "idleMinutes"],
+  ]);
 });
 
 test("並べて呼んでも、画面の保存が間に入っても、読んだ後に下がった値より上げない", async () => {

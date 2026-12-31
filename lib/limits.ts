@@ -61,8 +61,8 @@ export const COSTLIER: Record<LimitKey, "higher" | "lower" | "unknown"> = {
   parallelRuns: "higher",
   runMinutes: "higher",
 };
-export const costlier = (before: LimitValues, after: LimitValues): LimitKey[] =>
-  LIMIT_KEYS.filter((k) => (COSTLIER[k] === "higher" ? after[k] > before[k] : COSTLIER[k] === "lower" ? after[k] < before[k] : after[k] !== before[k]));
+export const costlier = (before: LimitValues, after: LimitValues, toward = COSTLIER): LimitKey[] =>
+  LIMIT_KEYS.filter((k) => (toward[k] === "higher" ? after[k] > before[k] : toward[k] === "lower" ? after[k] < before[k] : after[k] !== before[k]));
 
 const inRange = (k: LimitKey, v: unknown): v is number => {
   const r = LIMIT_RANGE[k];
