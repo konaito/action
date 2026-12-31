@@ -538,7 +538,7 @@ export function containerOf(id: string) {
   // ---- 戻した会話のアーカイブ
   //
   // t3 の MCP の t3_thread_organize は、外から発行できるトークンでは full-access のスレッドを断る（runtime_mode_escalation_denied）。
-  // 本人が「戻す」を押したときだけ、画面の中継に使う bearer で、t3 の画面と同じ /ws の口に thread.archive を1回送る。
+  // 本人が戻すとき（画面の「戻す」と、本人の接続の MCP）だけ、画面の中継に使う bearer で、t3 の画面と同じ /ws の口に thread.archive を1回送る。
   // 文書に無い口で、t3 v0.1.16 で確かめた（docs/08）。送れる command をここで固定し、ほかのものは送れない形にする
   const ARCHIVE_MS = 10_000;
   async function archiveThread(bearer: string, threadId: string, commandId: string): Promise<void> {

@@ -297,7 +297,7 @@ test("t3 の /ws に送れるのは thread.archive だけで、呼べるのは�
   const using = (re: RegExp) => files.filter((f) => re.test(read(f)));
   expect(using(/orchestrationProtocol=|orchestration\.dispatchCommand/)).toEqual(["lib/container.ts"]);
   expect(using(/\barchiveThread\b/).sort()).toEqual(["durable-objects/workspace.ts", "lib/container.ts"]);
-  expect(using(/\brevertLink\b/).sort()).toEqual(["durable-objects/workspace.ts", "routes/action/api/links/revert.ts", "routes/action/links/[id].ts"]);
+  expect(using(/\brevertLink\b/).sort()).toEqual(["durable-objects/workspace.ts", "lib/mcp-tools/history.ts", "routes/action/api/links/revert.ts", "routes/action/links/[id].ts"]);
   const box = read("lib/container.ts");
   const fn = box.slice(box.indexOf("async function archiveThread("));
   expect(fn.slice(0, fn.indexOf(")"))).toBe("async function archiveThread(bearer: string, threadId: string, commandId: string");

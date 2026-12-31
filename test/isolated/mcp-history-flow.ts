@@ -11,7 +11,8 @@ const { SETTINGS_MCP_PATH, SETTINGS_UNIT } = await import("../../lib/settings-ch
 
 const READING = ["list_conversation_links", "get_conversation_link", "list_settings_changes"];
 const OPENING = ["open_session"];
-const ALL = [...READING, ...OPENING];
+const RISKY = ["revert_conversation_link"];
+const ALL = [...READING, ...OPENING, ...RISKY];
 
 const ledger = node("main") as unknown as Parameters<typeof settingsMcp>[2] & {
   linkOf(thread: string): Promise<unknown>;
@@ -68,8 +69,9 @@ beforeEach(async () => {
 test("本人の接続にだけ出て、注釈が働きに合っている。API トークンの接続は呼んでも断る", async () => {
   const mine = (await tools({ person: true })).filter((t) => ALL.includes(t.name));
   expect(mine.map((t) => [t.name, t.annotations?.readOnlyHint, t.annotations?.destructiveHint]).sort()).toEqual(
-    [...READING.map((n) => [n, true, false]), ...OPENING.map((n) => [n, false, false])].sort(),
+    [...READING.map((n) => [n, true, false]), ...OPENING.map((n) => [n, false, false]), ...RISKY.map((n) => [n, false, true])].sort(),
   );
+  expect(Object.keys((mine.find((t) => t.name === "revert_conversation_link") as any).inputSchema.properties)).toEqual(["id"]);
   const token = byToken(await makeToken());
   expect((await tools(token)).map((t) => t.name).filter((n) => ALL.includes(n))).toEqual([]);
   for (const name of ALL) {
@@ -118,6 +120,19 @@ test("前のやり取りは新しい順に上限まで入れ、1件は4000文字
   const r = quoteConversation(said, 32_000);
   expect([r.omitted, r.truncated, r.text.match(/x/g)!.length]).toEqual([0, true, 4_000]);
   expect(quoteConversation(said, 100)).toMatchObject({ omitted: 1, truncated: true });
+});
+
+test("戻すと台を止めて元の会話の URL を返し、受け付けた回を記録する", async () => {
+  const l = await linked();
+  expect((await refusal("revert_conversation_link", { id: "l_0000000000" })).code).toBe("link_not_found");
+  expect((await refusal("revert_conversation_link", { id: "QQQ-not-an-id" })).code).toBe("link_not_found");
+  expect(await audit()).toEqual([]);
+  expect(await value("revert_conversation_link", { id: l.id })).toEqual({ reverted: true, sourceUrl: `https://action.example.com${l.source.path}`, targetArchived: null });
+  expect(linkOf()!.state).toBe("reverted");
+  await until("the unit stops", () => !units().includes(l.container!));
+  await value("revert_conversation_link", { id: l.id });
+  expect(await audit()).toEqual([["revert_conversation_link", "octo/app", l.id], ["revert_conversation_link", "octo/app", l.id]]);
+  expect(trace()).not.toContain("QQQ");
 });
 
 test("止まった台の会話は open_session で台を起こし、記録する。会話には何も送らない", async () => {

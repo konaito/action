@@ -1388,7 +1388,7 @@ class WorkspaceObject extends DurableObject<Env> {
   }
 
   /**
-   * 元の会話に戻す。本人の「戻す」（POST /action/api/links/revert と /action/links/<id>）だけが呼ぶ。
+   * 元の会話に戻す。本人の「戻す」（POST /action/api/links/revert と /action/links/<id>）と、MCP の revert_conversation_link だけが呼ぶ。
    * 先に控えを戻した形にしてから、対象の会話を止めてアーカイブする。止められない、アーカイブできないときも戻した形は変えず、
    * 結果を控えに残す。もう一度呼ぶと、できていないところだけをやり直す
    */

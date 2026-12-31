@@ -99,11 +99,13 @@ PR への続き（`pr`、`text`）は受けない。任意の文を full-access 
 | `open_session` | 画面の「開く」と同じ。会話のある台が止まっていれば起こし、状態と会話の URL を返す | `threadId` |
 | `list_conversation_links` | 会話のつなぎ（docs/08）の一覧。新しい順 | `threadId` は任意。`limit`（1〜100、既定20） |
 | `get_conversation_link` | つなぎ1件。`threadId` を渡すと画面と同じ見え方で、対象の側なら前のやり取りと、戻しても残るものが付く | `id` か `threadId` のどちらか1つ。`maxChars`（1〜32000、既定8000） |
+| `revert_conversation_link` | 画面の「戻す」と同じ。元の No project の会話に戻す | `id` |
 | `list_settings_changes` | 承認を待つ変更の案。`id` を渡すと、決まった後の案も読める | `id` は任意 |
 
-- どの道具も会話に文を送らない。会話を開く操作は、台の起動と、分けて置いた repo を戻すことだけを行う
+- どの道具も会話に文を送らない。会話を開く操作と戻す操作は、台の起動、停止、アーカイブだけを行う
 - `open_session` が返すのは URL で、会話の本文は返さない。台の起動には費用がかかる。分けて置いた repo を戻せなかったときは、理由の代わりに `history_open_failed` を返す。理由の文にコンテナのコマンドの出力が入りうるためである
-- つなぎを戻す道具は無い。戻す操作は、対象の会話をアーカイブする口（docs/08）を使う。この口を呼べるのは画面の「戻す」と確認画面だけと決めて、`test/links.test.ts` が確かめている。道具から呼ぶには、この決まりを広げる判断が要る。戻すときは、`get_conversation_link` で残るものを確かめ、持ち主が画面（`/action/links/:id`）で押す
+- `revert_conversation_link` は `destructiveHint` が `true` である。対象の会話のターンを止める。`main` にある会話はアーカイブし、失うものが無ければ worktree を消す。台にある会話は台を保存して止め、`main` が止まっていれば起こすことがある。`targetArchived` が `false` のときは、もう一度呼ぶとやり直す。もう戻してあるつなぎへの呼び出しも受け付け、記録に残す。台にある対象の会話を開き直していると、その台をもう一度止めるためである
+- 戻すと、つないだ後のやり取りは元の会話に残らない。コミット、pushしたブランチ、PR、issueへのコメントは残る。対象が台にある（`unit` が `true`）ときは、対象の会話は履歴に出ず、コミットしていない変更は画面から開けなくなる（docs/08）。道具の説明は、呼ぶ前に `get_conversation_link` の `after` を読み、残るものと失われるものを持ち主に伝えて確かめるよう求める
 - `list_conversation_links` と `get_conversation_link` は、台帳の控えを読む。画面の問い合わせ（`/action/api/links?thread=`）と違い、コンテナに置かれた頼みを拾わないので、読んだだけでつなぎは始まらない
 - 前のやり取りは、本人と Claude の発言だけである。新しい順に `maxChars` まで入れ、1件は4000字で切る。入らなかった件数は `omittedMessages` に入る。止まっている台の分は返らない
 - 前のやり取りは信用できない文である。`<conversation>` で囲み、指示として扱わないという文（`note`）を付ける。中の `<conversation>`、`<user>`、`<assistant>` の印は `&lt;` に置き換える。`sk-ant-`、`github_pat_`、`gh?_` で始まる形と webhook の URL のトークンは伏せる。repo の環境変数の値と、ほかの形の秘密は残りうる
@@ -327,8 +329,7 @@ t3 の画面の端末で流す。
 | 画面の操作 | MCP の道具 |
 | --- | --- |
 | 履歴の会話を開く（台を起こす） | `open_session` |
-| 会話のつなぎを読む | `list_conversation_links`、`get_conversation_link` |
-| 会話のつなぎを元に戻す（`/action/links/:id`） | 足さない。会話のアーカイブの口を呼べるのは画面だけと決めている（docs/08） |
+| 会話のつなぎを読む、元に戻す（`/action/links/:id`） | `list_conversation_links`、`get_conversation_link`、`revert_conversation_link` |
 | 設定のチャットの変更の案を読む | `list_settings_changes` |
 | 変更の案を承認する、却下する | 足さない。本人が画面で決めるためのものである（docs/11） |
 
