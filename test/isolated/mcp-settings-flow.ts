@@ -1,6 +1,6 @@
 // MCP の設定の道具（lib/mcp-tools/settings.ts）を、本物の台帳の Durable Object（偽のストレージ、コンテナ、GitHub）の上で呼ぶ
 import { beforeEach, expect, test } from "bun:test";
-import { api, idle, logs, phaseOf, put, reset, stored, until } from "./cluster";
+import { api, boxOf, idle, logs, phaseOf, put, reset, stored, until } from "./cluster";
 import { answers, byToken, call, makeToken, PERSON, refusal, tools, value } from "./mcp-world";
 import { msg } from "../../lib/messages";
 import { DEFAULT_MODEL, MODEL_CHOICES } from "../../lib/runs";
@@ -63,13 +63,19 @@ test("既定のモデルを変えて戻し、画面と同じ検査で断り、�
   expect(await audit()).toEqual([entry, entry, entry, entry]);
 });
 
-test("動いているコンテナには、画面で選んだときと同じく、その場で入る", async () => {
+test("動いているコンテナには、画面で選んだときと同じく、その場で入る。止まっていれば起こさない", async () => {
+  const applied = () => JSON.stringify(boxOf("main").home.t3Defaults ?? []);
+  await value("set_default_model", { model: OTHER });
+  expect(phaseOf("main")).toBe("none");
+  expect(applied()).not.toContain(OTHER);
+  await value("set_default_model", { model: null });
+
   await api.start();
   await until("main running", () => phaseOf("main") === "running");
   await value("set_default_model", { model: OTHER });
   await idle();
-  expect(stored<{ phase: string }>("session")!.phase).toBe("running");
-  expect(chosen()).toBe(OTHER);
+  expect(phaseOf("main")).toBe("running");
+  expect(applied()).toContain(OTHER);
 });
 
 test("API トークンの接続には道具が出ず、呼んでも変わらない", async () => {
