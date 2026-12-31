@@ -165,6 +165,20 @@ test("名前の項目でも、英字の直後の token は伏せる。小文字�
   expect(shown.slice(0, hidden.length).filter((s: string) => /1234567|eyJ|Ab12|a{36}/.test(s))).toEqual([]);
 });
 
+test("repo の一覧の名前と URL の項目は、flight_tracker を置き換えない。URL の webhook のトークンは伏せる", async () => {
+  const url = "https://github.com/octo/flight_tracker/pull/1";
+  const { backend } = world({
+    repos: async () => ({ repos: [{ name: "octo/flight_tracker", private: true }], errors: [] }),
+    listMcp: async () => ({ servers: [{ ...server(true), url: "https://mcp.example.com/flight_tracker/mcp" }], calls: [] }),
+    peekLink: async () => ({ link: linkRow, role: "target", previous: [], after: { turns: 1, branch: "fix/weighs_app", pr: { number: 1, url }, changes: false } }),
+  });
+  expect((await call(backend, "list_github_repos", {})).result.structuredContent.repos[0].name).toBe("octo/flight_tracker");
+  expect((await call(backend, "get_mcp_server", { name: "notion" })).result.structuredContent.server.url).toBe("https://mcp.example.com/flight_tracker/mcp");
+  const link = await call(backend, "get_conversation_link", { threadId: "t-dst" });
+  expect(link.result.structuredContent.after).toMatchObject({ branch: "fix/weighs_app", pr: { url } });
+  expect(clean((await call(backend, "get_conversation_link", { threadId: "t-dst" })).text)).toEqual([]);
+});
+
 test("自由な文の項目は、名前の形でも伏せる", async () => {
   const { backend } = world({ linkList: async () => [{ ...linkRow, repo: "octo/flight_tracker", reason: "mghp_abc" }] });
   const r = await call(backend, "list_conversation_links", {});

@@ -178,8 +178,8 @@ PR への続き（`pr`、`text`）は受けない。任意の文を full-access 
 
 - ほかの形の秘密と、repo の環境変数の値は残りうる
 - token の形は、前に何があっても、途中で切れていても置き換える。`ghs_<app id>_<JWT>` の形は、`.` より後ろも含めて全体を置き換える。この形の判定は `lib/redact.ts` にあり、画面、ログ、run の出力の保存と同じである
-- そのため、`flight_tracker` や `weighs_app` のような名前も、自由な文（つなぎの理由、会話の文、run の出力、エラーの文）では `flight_…` のように置き換わる
-- 名前の項目（`name`、`repo`、`owner`、`branch`、`base`、`task`、`tool`、`server`、`allow`、`newlyAllowed`、`newlyAllowedWrites`、`newlyDisallowed`、`enterAt`、`openAt`）は、読んだ値を次の呼び出しに渡せるように、英字の後ろの `gh?_` に小文字と `_` と `-` だけが35字まで続く形を名前とみなして残す（`lib/mcp-tools/names.ts`）。この形で切れた token は、名前の項目には残りうる
+- そのため、`flight_tracker` や `weighs_app` のような名前も、自由な文（つなぎの理由、会話の文、run の出力、エラーの文）では `flight_…` のように置き換わる。自由な文の中の URL も同じである
+- 名前の項目（`name`、`repo`、`owner`、`branch`、`base`、`task`、`tool`、`server`、`allow`、`newlyAllowed`、`newlyAllowedWrites`、`newlyDisallowed`、`url`、`enterAt`、`openAt`）は、読んだ値を次の呼び出しに渡せるように、英字の後ろの `gh?_` に小文字と `_` と `-` だけが35字まで続く形を名前とみなして残す（`lib/mcp-tools/names.ts`）。この形で切れた token は、名前の項目には残りうる
 - 名前の項目でも、頭か英字でない字の直後が `gh?_` の名前（`ghs_app`）と、後ろに大文字か数字がある名前（`weighs_app2`）は置き換わる
 - 置き換わった道具の名前は `set_mcp_server` に渡せないので、画面で操作する
 - 呼んだ先が例外を投げたときは、例外の文を答えにもログにも出さない。読み取りの途中は `mcp_read_failed`、何かを変える途中の呼び出しは `mcp_tool_failed` を返し、ログには道具の名前とエラーの型の名前だけを書く
