@@ -52,15 +52,15 @@ export function repoEnvTools({ origin, ok, failed }: Kit, backend: RepoEnvBacken
         if (!r.ok) return failed(r.error);
         return changed({ repo, name }, ok({ saved: true, repo, name, applied: r.applied, continued: r.continued }));
       },
-      }),
-      tool({
-        name: "delete_repo_env",
-        title: "Delete a repository environment variable",
-        description:
-          "Delete a saved environment variable. The value cannot be recovered. If a running container cannot be updated, it is stopped so the old value does not stay. With need true, only remove the name from the list of missing variables.",
-        inputSchema: z.object({ repo: repoArg, name: nameArg, need: z.boolean().optional().describe("true to dismiss a missing name instead of deleting a value") }),
-        annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
-        run: async (a) => {
+    }),
+    tool({
+      name: "delete_repo_env",
+      title: "Delete a repository environment variable",
+      description:
+        "Delete a saved environment variable. The value cannot be recovered. If a running container cannot be updated, it is stopped so the old value does not stay. With need true, only remove the name from the list of missing variables.",
+      inputSchema: z.object({ repo: repoArg, name: nameArg, need: z.boolean().optional().describe("true to dismiss a missing name instead of deleting a value") }),
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+      run: async (a) => {
         const repo = parseRepo(a.repo);
         if (!repo) return failed(msg("repo_invalid"));
         const name = a.name.trim();

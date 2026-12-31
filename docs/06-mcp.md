@@ -116,13 +116,13 @@ MCP の道具で変えたことを、Durable Object に新しい順で200件ま�
 
 ## 道具を足す
 
-本人の接続にだけ出す道具は、群ごとに `lib/mcp-tools/` のファイルに分ける。群の関数は道具の定義の一覧を返すだけで、本人の接続の判定、注釈、変更の記録は `lib/mcp-tools/index.ts` が掛ける。
+本人の接続にだけ出す道具は、群ごとに `lib/mcp-tools/` のファイルに分ける。群の関数は道具の定義の一覧を返すだけで、本人の接続の判定、注釈、変更の記録は `lib/mcp-tools/index.ts` が掛ける。群の関数は、一覧を組み立てるときに `kit` と `backend` に触れない。試験が空の値を渡して道具の名前を読むためである。
 
 1. 群のファイルに、`tool()` で道具を足す。注釈の4つは型で必須である
 2. 何かを変えた回は、`changed({ repo, name }, ok(…))` を返す。道具の名前は登録する側が付ける。値と `input` は入れない
 3. 使う台帳の関数を、同じファイルの backend の型に書く。`durable-objects/workspace.ts` に関数を足すときは、扱いが近い関数の隣に置く
 4. エラーの文を足すときは、`lib/messages.ts` の `ERRORS` と `test/messages.test.ts` の、群の場所に書く
-5. 試験は `test/isolated/mcp-<群>-flow.ts` と、それを流す `test/mcp-<群>-flow.test.ts` に書く。道具立ては `test/isolated/mcp-world.ts` にある
+5. 試験は `test/isolated/mcp-<群>-flow.ts` と、それを流す `test/mcp-<群>-flow.test.ts` に書く。道具立ては `test/isolated/mcp-world.ts` にある。群の道具の名前は、この試験に書いて確かめる
 6. この文書の、群の節と群の対応の表を直す
 
 ## 認証
