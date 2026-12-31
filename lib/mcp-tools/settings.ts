@@ -6,7 +6,7 @@ import { msg, type Text } from "../messages";
 import type { RepoJob } from "../repo-job";
 import { DEFAULT_MODEL, MODEL_CHOICES, modelFor } from "../runs";
 import { looksLikeCredential } from "../secret-values";
-import { attempt, changed, errorOf, tool, type AdminTool, type Kit } from "./kit";
+import { attempt, changed, errorOf, fromCode, tool, type AdminTool, type Kit } from "./kit";
 
 /** DO の status() のうち、ここで読む項目 */
 type SettingStatus = {
@@ -26,6 +26,13 @@ export type SettingBackend = {
 export function settingTools({ lang, ok, failed }: Kit, backend: SettingBackend): AdminTool[] {
   const models = (saved: string | null) => ({ saved, effective: modelFor(null, saved), fallback: DEFAULT_MODEL, choices: MODEL_CHOICES });
 
+  /** 出せない文の代わりに、code があれば添える */
+  const said = (e: Text | null) => {
+    const shown = errorOf(e, lang);
+    if (!shown) return null;
+    return shown.code && !fromCode(e!) ? `${shown.message} (${shown.code})` : shown.message;
+  };
+
   return [
     tool({
       name: "get_setup_state",
@@ -40,9 +47,9 @@ export function settingTools({ lang, ok, failed }: Kit, backend: SettingBackend)
           claude: s.key && { kind: s.key.kind, savedAt: s.key.savedAt },
           github: s.github.map((t) => ({ owner: t.owner, kind: t.kind, savedAt: t.savedAt, isDefault: t.isDefault })),
           model: models(saved),
-          repo: s.repo && { name: s.repo.name, state: s.repo.state, at: s.repo.at, error: errorOf(s.repo.error, lang)?.message ?? null },
+          repo: s.repo && { name: s.repo.name, state: s.repo.state, at: s.repo.at, error: said(s.repo.error) },
           backup: s.backup && { at: s.backup.at, size: s.backup.size },
-          restoreFallback: s.restoreFallback && { at: s.restoreFallback.at, from: s.restoreFallback.from, skipped: s.restoreFallback.skipped, error: errorOf(s.restoreFallback.error, lang)?.message },
+          restoreFallback: s.restoreFallback && { at: s.restoreFallback.at, from: s.restoreFallback.from, skipped: s.restoreFallback.skipped, error: said(s.restoreFallback.error) },
         });
       },
     }),

@@ -174,7 +174,7 @@ test("変更の案は読むだけで、nonce を返さず、何も決めない",
   expect(await audit()).toEqual([]);
 });
 
-test("開けなかった会話でも、先に変えた物があれば変更の記録に残る。画面が読む答えは変えない", async () => {
+test("開けなかった会話でも、先に変えた物があれば変更の記録に残る", async () => {
   const r = await post();
   await until("the run starts", () => run(r.id).state === "running");
   const { container: unit, threadId } = run(r.id);
