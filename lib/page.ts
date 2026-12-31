@@ -564,6 +564,25 @@ function showEnvEntry() {
   $("env-section").scrollIntoView();
   $("env-value").focus();
 }
+// The links get_github_token_entry_link and get_claude_key_entry_link return (lib/mcp-tools/keys.ts) open one of these secret fields. Only the listed fields are filled from the URL. The secret is never read from it, and nothing is submitted here
+const ENTRIES = new Map([
+  ["claude-key", { secret: "key", fill: {} }],
+  ["github-token", { secret: "gh-token", fill: { "gh-owner": /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/ } }],
+]);
+function showEntry() {
+  const q = new URLSearchParams(location.search);
+  const entry = ENTRIES.get(q.get("enter"));
+  if (!entry) return;
+  history.replaceState(null, "", location.pathname + location.hash);
+  for (const [id, shape] of Object.entries(entry.fill)) {
+    const value = q.get(id) || "";
+    if (!shape.test(value)) continue;
+    $(id).value = value;
+    if ($(id).oninput) $(id).oninput();
+  }
+  $(entry.secret).closest("section").scrollIntoView();
+  $(entry.secret).focus();
+}
 async function loadTokens() {
   const r = await api("tokens", { cache: "no-store" }).catch(() => null);
   if (!r || !r.ok) { fail("token-error", t("tokens_failed")); return; }
@@ -990,6 +1009,7 @@ loadModel();
 loadSettings();
 refresh();
 showEnvEntry();
+showEntry();
 </script>
 </body>
 </html>`;
