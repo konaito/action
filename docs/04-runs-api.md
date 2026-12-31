@@ -353,7 +353,7 @@ run の形は次のとおり。命令の中身は返さない。
 | `internal` | `run_start_failed` | repo を開けなかった、命令を渡せなかった |
 | `stopped` | `task_lost` など | 命令の状態がコンテナから消えた、始めた後に台本の監督が止まった、台が止まった |
 
-- `output` は、標準出力と標準エラーをまとめた末尾16KiBである。`GET /api/runs/:id` だけが返し、一覧と MCP は返さない。終わる前は `null` である。`bytes` は命令が出した全部の大きさで、16KiBを超えたら `truncated` が `true` になる
+- `output` は、標準出力と標準エラーをまとめた末尾16KiBである。API では `GET /api/runs/:id` だけが返し、一覧と MCP の `get_run` は返さない。本人の接続の MCP の道具 `get_run_output`（docs/06）は、同じ末尾を読む。終わる前は `null` である。`bytes` は命令が出した全部の大きさで、16KiBを超えたら `truncated` が `true` になる
 - MCP の `create_run` は task を受けない
 
 ### コンテナでの流れ
