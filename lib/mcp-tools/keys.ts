@@ -50,7 +50,7 @@ export function keyTools({ origin, lang, ok, failed }: Kit, backend: KeyBackend)
       name: "open_github_repo",
       title: "Open a GitHub repository in the action app",
       description:
-        "Open a repository in its own container, as the open button on the action page does. Starts a container, which costs money and counts against the monthly limit. Returns at once: follow it with get_repo_opening. The user continues in the web UI at openAt.",
+        "Open a repository in its own container, as the open button on the action page does. Starts a container, which costs money and counts against the monthly limit. Returns at once: follow it with get_repo_opening. To start a conversation there, the user opens openAt and opens the same repository, which reuses the ready container.",
       inputSchema: z.object({ repo: repoArg }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
       run: async (a) => {
