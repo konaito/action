@@ -5,7 +5,7 @@ import { parseRepo } from "../github";
 import { msg, type Text } from "../messages";
 import { checkName, ENV_NAME, type publicEnv } from "../repo-env";
 import { looksLikeCredential, looksSecret } from "../secret-values";
-import { changed, repoArg, tool, type AdminTool, type Kit } from "./kit";
+import { attempt, changed, repoArg, tool, type AdminTool, type Kit } from "./kit";
 
 export type RepoEnvBackend = {
   repoEnvs(): Promise<ReturnType<typeof publicEnv>[]>;
@@ -48,7 +48,8 @@ export function repoEnvTools({ origin, ok, failed }: Kit, backend: RepoEnvBacken
         const enterAt = envEntryUrl(origin, repo, name);
         if (a.value === undefined) return ok({ saved: false, repo, name, enterAt });
         if (looksSecret(name, a.value)) return failed(msg("mcp_env_secret"), { enterAt });
-        const r = await backend.setRepoEnv(repo, name, a.value);
+        const value = a.value;
+        const r = await attempt({ repo, name }, () => backend.setRepoEnv(repo, name, value));
         if (!r.ok) return failed(r.error);
         return changed({ repo, name }, ok({ saved: true, repo, name, applied: r.applied, continued: r.continued }));
       },
@@ -69,7 +70,7 @@ export function repoEnvTools({ origin, ok, failed }: Kit, backend: RepoEnvBacken
         const need = a.need === true;
         const found = (await listed(repo))?.[need ? "need" : "vars"].some((v) => v.name === name);
         if (!found) return ok({ deleted: false, repo, name });
-        await backend.deleteRepoEnv(repo, name, need);
+        await attempt({ repo, name }, () => backend.deleteRepoEnv(repo, name, need));
         return changed({ repo, name }, ok({ deleted: true, repo, name }));
       },
     }),

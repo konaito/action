@@ -6,7 +6,7 @@ import { msg, type Text } from "../messages";
 import { MCP_ENTRY_URL } from "../page";
 import { looksLikeCredential, looksSecret } from "../secret-values";
 import { entryUrl } from "./keys";
-import { changed, tool, type AdminTool, type Kit } from "./kit";
+import { attempt, changed, tool, type AdminTool, type Kit } from "./kit";
 
 export type ConnectionBackend = {
   listMcp(): Promise<{ servers: PublicServer[]; calls: McpCall[] }>;
@@ -123,7 +123,7 @@ export function connectionTools({ origin, ok, failed }: Kit, backend: Connection
         const removed = s.tools.filter((t) => t.allowed && !next.includes(t.name));
         const runs = a.runs ?? s.runs;
         if (!added.length && !removed.length && runs === s.runs) return ok({ changed: false, server: summary(s) });
-        const r = await backend.updateMcp(s.name, { tools: next, runs });
+        const r = await attempt({ name: s.name }, () => backend.updateMcp(s.name, { tools: next, runs }));
         if (!r.ok) return failed(r.error);
         return changed(
           { name: s.name },
@@ -148,7 +148,7 @@ export function connectionTools({ origin, ok, failed }: Kit, backend: Connection
       run: async (a) => {
         const s = await find(a.name);
         if (!s) return ok({ deleted: false });
-        const { removed, revoked } = await backend.deleteMcp(s.name);
+        const { removed, revoked } = await attempt({ name: s.name }, () => backend.deleteMcp(s.name));
         if (!removed) return ok({ deleted: false });
         return changed({ name: s.name }, ok({ deleted: true, name: s.name, revoked }));
       },
@@ -203,7 +203,7 @@ export function connectionTools({ origin, ok, failed }: Kit, backend: Connection
       run: async (a) => {
         const found = (await backend.apiTokens()).filter((t) => shownName(t.name) === a.name && (a.createdAt === undefined || t.createdAt === a.createdAt));
         if (found.length > 1) return failed(msg("api_token_ambiguous"));
-        if (!found.length || !(await backend.deleteApiToken(found[0].id)).ok) return ok({ deleted: false });
+        if (!found.length || !(await attempt({ name: shownName(found[0].name) }, () => backend.deleteApiToken(found[0].id))).ok) return ok({ deleted: false });
         return changed({ name: shownName(found[0].name) }, ok({ deleted: true, name: shownName(found[0].name) }));
       },
     }),

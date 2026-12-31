@@ -278,3 +278,23 @@ test("分けて置いた repo の worktree を「片付けた」と書かない�
   await ledger.pruneWorktrees();
   expect(pruned.calls).toEqual(["prune /home/node/.t3/worktrees/app/a"]);
 });
+
+test("戻す予約の後で起こせなければ、変えた物があると返す", async () => {
+  world({ a: {} });
+  await stopAndPark();
+  put("session", { ...(stored("session") as object), phase: "stopped" });
+  put("usage", { month: "2026-12", ms: 1e12 });
+  const r = await ledger.openSession("a");
+  expect(r).toMatchObject({ ok: false, error: { code: "month_limit" }, changed: true });
+  expect(parked()).toMatchObject([{ wanted: true }]);
+});
+
+test("apiOnly を変えた後で戻せなければ、変えた物があると返す", async () => {
+  world({ a: {} });
+  await stopAndPark();
+  put("session", { ...(stored("session") as object), apiOnly: true });
+  parks.fail.add("restore");
+  const r = await ledger.openSession("a");
+  expect(r).toMatchObject({ ok: false, error: { code: "parked_restore_failed" }, changed: true });
+  expect((stored("session") as { apiOnly?: boolean }).apiOnly).toBe(false);
+});

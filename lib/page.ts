@@ -567,11 +567,12 @@ function showEnvEntry() {
   $("env-section").scrollIntoView();
   $("env-value").focus();
 }
-// The links the get_..._entry_link tools return (lib/mcp-tools/keys.ts, connections.ts) open one of these secret fields. Only the listed fields are filled from the URL. The secret is never read from it, and nothing is submitted here
+// The links the MCP tools return (lib/mcp-tools/keys.ts, connections.ts, containers.ts) open one of these fields, a secret or the container limits. Only the listed fields are filled from the URL. Secrets and limits are never read from it, and nothing is submitted here
 const ENTRIES = new Map([
-  ["claude-key", { secret: "key", fill: {} }],
-  ["github-token", { secret: "gh-token", fill: { "gh-owner": /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/ } }],
-  ["mcp-token", { secret: "mcp-token", fill: { "mcp-name": ${SERVER_NAME}, "mcp-url": ${MCP_ENTRY_URL} } }],
+  ["claude-key", { field: "key", fill: {} }],
+  ["github-token", { field: "gh-token", fill: { "gh-owner": /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/ } }],
+  ["mcp-token", { field: "mcp-token", fill: { "mcp-name": ${SERVER_NAME}, "mcp-url": ${MCP_ENTRY_URL} } }],
+  ["limits", { field: "lim-monthlyHours", fill: {}, open: "settings" }],
 ]);
 function showEntry() {
   const q = new URLSearchParams(location.search);
@@ -585,8 +586,9 @@ function showEntry() {
     if (id === "mcp-url") needMcpToken(true);
     if ($(id).oninput) $(id).oninput();
   }
-  $(entry.secret).closest("section").scrollIntoView();
-  $(entry.secret).focus();
+  if (entry.open) $(entry.open).open = true;
+  $(entry.field).closest("section").scrollIntoView();
+  $(entry.field).focus();
 }
 async function loadTokens() {
   const r = await api("tokens", { cache: "no-store" }).catch(() => null);

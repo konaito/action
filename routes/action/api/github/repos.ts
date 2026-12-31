@@ -17,5 +17,6 @@ export const POST = defineHandler(async (c) => {
   const repo = parseRepo(body?.repo);
   if (!repo) return c.json(errorBody(msg("repo_invalid"), lang), 400);
   const r = await workspace().openRepo(repo);
+  delete r.changed;
   return r.ok ? c.json(r, 202) : c.json({ ...r, ...errorBody(r.error, lang) }, 409);
 });

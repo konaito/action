@@ -2,14 +2,14 @@
 // どれも会話に文を送らない。変更の案は読むだけで、承認と却下、フォームの値（nonce）に触れる口は backend に持たない
 import { z } from "zod";
 import { publicLink, isLinkId, isThreadId, type LinkView, type StoredLink, type Utterance } from "../links";
-import { msg, render, type Lang, type Text } from "../messages";
+import { msg, type Text } from "../messages";
 import type { ChangeView } from "../settings-change";
 import { isChangeId } from "../settings-change";
 import { hideValues } from "../transcript";
-import { changed, tool, type AdminTool, type Kit } from "./kit";
+import { attempt, changed, errorOf, tool, type AdminTool, type Kit } from "./kit";
 
 export type HistoryBackend = {
-  openSession(threadId: string): Promise<{ ok: true; path: string | null; phase: string; unit?: true } | { ok: false; error: Text }>;
+  openSession(threadId: string): Promise<{ ok: true; path: string | null; phase: string; unit?: true } | { ok: false; error: Text; changed?: true }>;
   linkList(): Promise<StoredLink[]>;
   link(id: string): Promise<StoredLink | null>;
   peekLink(thread: string): Promise<LinkView<StoredLink>>;
@@ -32,9 +32,6 @@ const NOTE =
 const threadId = z.string().max(200).describe("threadId from list_sessions");
 const linkId = z.string().max(64).describe("Link id from list_conversation_links, such as l_…");
 
-const fromCode = (e: Text): boolean => typeof e !== "string" && Object.values(e.args ?? {}).every((a) => typeof a === "number" || (typeof a === "object" && fromCode(a)));
-const errorOf = (e: Text | null, lang: Lang) =>
-  e === null ? null : { code: typeof e === "string" ? null : e.code, message: fromCode(e) ? render(e, lang) : "Details are on the action page" };
 /** 分けて置いた repo を戻すときのエラーは、コンテナのコマンドの出力を含みうる */
 const fromContainer = (e: Text) => typeof e === "string" || e.code.startsWith("parked_");
 
@@ -84,8 +81,11 @@ export function historyTools({ origin, lang, ok, failed }: Kit, backend: History
       annotations: OPEN,
       run: async (a) => {
         if (!isThreadId(a.threadId)) return failed(msg("thread_id_invalid"));
-        const r = await backend.openSession(a.threadId);
-        if (!r.ok) return failed(fromContainer(r.error) ? msg("history_open_failed") : r.error);
+        const r = await attempt({ name: a.threadId }, () => backend.openSession(a.threadId));
+        if (!r.ok) {
+          const refused = failed(fromContainer(r.error) ? msg("history_open_failed") : r.error);
+          return r.changed ? changed({ name: a.threadId, failed: true }, refused) : refused;
+        }
         return changed({ name: a.threadId }, ok({ phase: r.phase, url: r.path && url(r.path), separateContainer: Boolean(r.unit) }));
       },
     }),
@@ -143,10 +143,10 @@ export function historyTools({ origin, lang, ok, failed }: Kit, backend: History
       run: async (a) => {
         const before = isLinkId(a.id) ? await backend.link(a.id) : null;
         if (!before) return failed(msg("link_not_found"));
-        const r = await backend.revertLink(a.id);
+        const change = { repo: before.repo, name: a.id };
+        const { r, after } = await attempt(change, async () => ({ r: await backend.revertLink(a.id), after: await backend.link(a.id) }));
         if (!r.ok) return failed(r.error);
-        const after = await backend.link(a.id);
-        return changed({ repo: before.repo, name: a.id }, ok({ reverted: true, sourceUrl: url(r.path), targetArchived: after?.archive?.ok ?? null }));
+        return changed(change, ok({ reverted: true, sourceUrl: url(r.path), targetArchived: after?.archive?.ok ?? null }));
       },
     }),
     tool({

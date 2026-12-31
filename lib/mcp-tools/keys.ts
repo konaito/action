@@ -3,14 +3,14 @@
 import { z } from "zod";
 import { parseOwner, parseRepo, type Repo } from "../github";
 import { errorBody, msg, type Text } from "../messages";
-import { changed, repoArg, tool, type AdminTool, type Kit } from "./kit";
+import { attempt, changed, repoArg, tool, type AdminTool, type Kit } from "./kit";
 
 type Result = { ok: true } | { ok: false; error: Text };
 type SavedToken = { owner: string | null; isDefault: boolean };
 
 export type KeyBackend = {
   repos(): Promise<{ repos: Repo[]; errors: { owner: string | null; error: Text }[] }>;
-  openRepo(name: string): Promise<Result>;
+  openRepo(name: string): Promise<Result & { changed?: true }>;
   status(): Promise<{ key: { savedAt: number } | null; github: SavedToken[]; repo: { name: string; state: string } | null }>;
   setGitHubDefault(owner: string | null): Promise<Result>;
   deleteGitHubToken(owner: string | null): Promise<void>;
@@ -59,8 +59,8 @@ export function keyTools({ origin, lang, ok, failed }: Kit, backend: KeyBackend)
         const now = (await backend.status()).repo;
         const underway = now && (now.state === "queued" || now.state === "opening") && now.name.toLowerCase() === repo.toLowerCase();
         if (underway) return ok({ accepted: true, repo, openAt });
-        const r = await backend.openRepo(repo);
-        if (!r.ok) return failed(r.error);
+        const r = await attempt({ repo }, () => backend.openRepo(repo));
+        if (!r.ok) return r.changed ? changed({ repo, failed: true }, failed(r.error)) : failed(r.error);
         return changed({ repo }, ok({ accepted: true, repo, openAt }));
       },
     }),
@@ -98,7 +98,7 @@ export function keyTools({ origin, lang, ok, failed }: Kit, backend: KeyBackend)
         if (!found) return failed(msg("github_token_not_found"));
         const name = ownerLabel(found.owner);
         if (found.isDefault) return ok({ changed: false, owner: name });
-        const r = await backend.setGitHubDefault(found.owner);
+        const r = await attempt({ name }, () => backend.setGitHubDefault(found.owner));
         if (!r.ok) return failed(r.error);
         return changed({ name }, ok({ changed: true, owner: name }));
       },
@@ -115,8 +115,8 @@ export function keyTools({ origin, lang, ok, failed }: Kit, backend: KeyBackend)
         if (owner === undefined) return failed(msg("github_owner_invalid"));
         const found = await saved(owner);
         if (!found) return ok({ deleted: false, owner: ownerLabel(owner) });
-        await backend.deleteGitHubToken(found.owner);
         const name = ownerLabel(found.owner);
+        await attempt({ name }, () => backend.deleteGitHubToken(found.owner));
         return changed({ name }, ok({ deleted: true, owner: name }));
       },
     }),
@@ -128,7 +128,7 @@ export function keyTools({ origin, lang, ok, failed }: Kit, backend: KeyBackend)
       annotations: destructive,
       run: async () => {
         if (!(await backend.status()).key) return ok({ deleted: false });
-        await backend.deleteKey();
+        await attempt({ name: "claude-key" }, () => backend.deleteKey());
         return changed({ name: "claude-key" }, ok({ deleted: true }));
       },
     }),

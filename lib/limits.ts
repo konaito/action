@@ -49,6 +49,21 @@ export const LIMIT_RANGE: Record<LimitKey, { min: number; max: number; integer: 
 };
 export const LIMIT_KEYS = Object.keys(LIMIT_RANGE) as LimitKey[];
 
+/**
+ * 費用が増える向き。MCP の道具はこの向きの変更を断り、持ち主が画面で変える（docs/06）。
+ * unknown はどちらへの変更も断る。項目を足すと、ここに書くまで型検査が通らない
+ */
+export const COSTLIER: Record<LimitKey, "higher" | "lower" | "unknown"> = {
+  monthlyHours: "higher",
+  sessionHours: "higher",
+  idleMinutes: "higher",
+  apiIdleMinutes: "higher",
+  parallelRuns: "higher",
+  runMinutes: "higher",
+};
+export const costlier = (before: LimitValues, after: LimitValues, toward = COSTLIER): LimitKey[] =>
+  LIMIT_KEYS.filter((k) => (toward[k] === "higher" ? after[k] > before[k] : toward[k] === "lower" ? after[k] < before[k] : after[k] !== before[k]));
+
 const inRange = (k: LimitKey, v: unknown): v is number => {
   const r = LIMIT_RANGE[k];
   return typeof v === "number" && Number.isFinite(v) && v >= r.min && v <= r.max && (!r.integer || Number.isInteger(v));

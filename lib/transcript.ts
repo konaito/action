@@ -140,7 +140,7 @@ function transcriptOf(c: ThreadCopy, head: Pick<Transcript, "t3" | "env" | "thre
     title: hideText(c.title),
     view: hideValues(view),
     items: hideValues(Object.fromEntries(Object.entries(c.items).filter(([id]) => shown(id) && !gone.has(id)))) as Record<string, unknown>,
-    dropped: [...new Set([...dropped, ...c.dropped.filter(shown)])].map(hideText),
+    dropped: [...new Set([...dropped, ...c.dropped.filter(shown)])].map((s) => hideText(s)),
   };
 }
 
@@ -180,12 +180,17 @@ export function fitView(view: unknown, max: number): { view: unknown; dropped: s
 // t3 の MCP が会話を読ませるときに伏せるもの（t3 の webhookUrlToken.ts と OrchestratorMcpService.ts の withoutWebhookSigningSecret）
 const WITHHELD = "[withheld]";
 const WEBHOOK_URL_TOKEN = /(\/(?:v1\/hooks\/[0-9a-f]{16}|api\/hooks)\/[^/\s"'\\]+\/)[A-Za-z0-9_-]+/g;
-const hideText = (s: string) => redact(s).replace(WEBHOOK_URL_TOKEN, `$1${WITHHELD}`);
+const hideText = (s: string, hide = redact) => hide(s).replace(WEBHOOK_URL_TOKEN, `$1${WITHHELD}`);
 
-/** id の中の文字列も同じに変わるので、view と items の id は互いに合ったままになる */
-export function hideValues(v: unknown): unknown {
-  if (typeof v === "string") return hideText(v);
-  if (Array.isArray(v)) return v.map(hideValues);
+/** id の中の文字列も同じに変わるので、view と items の id は互いに合ったままになる。hiderOf で、項目の名前ごとに token の伏せ方を選べる */
+export function hideValues(v: unknown, hiderOf: (key: string) => (s: string) => string = () => redact, hide = redact): unknown {
+  if (typeof v === "string") return hideText(v, hide);
+  if (Array.isArray(v)) return v.map((x) => hideValues(x, hiderOf, hide));
   if (!v || typeof v !== "object") return v;
-  return Object.fromEntries(Object.entries(v).map(([k, x]) => [hideText(k), k === "signature" && typeof x?.secret === "string" ? { ...(hideValues(x) as object), secret: WITHHELD } : hideValues(x)]));
+  return Object.fromEntries(
+    Object.entries(v).map(([k, x]) => {
+      const inner = hideValues(x, hiderOf, hiderOf(k));
+      return [hideText(k), k === "signature" && typeof x?.secret === "string" ? { ...(inner as object), secret: WITHHELD } : inner];
+    }),
+  );
 }

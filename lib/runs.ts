@@ -87,6 +87,8 @@ export type Run = {
   spec?: TaskSpec;
   /** 呼び手が input を渡したか。値は記録に入れず、包んで別の鍵に置く（durable-objects/workspace.ts の inputKey） */
   hasInput?: true;
+  /** input が MASKED_CHARS より短く、出力の中で伏せていない */
+  shortInput?: true;
   /** 呼び手が渡した、結果を書く commit。task が status を宣言していなければ、命令に渡すだけで書かない */
   sha?: string;
   exitCode?: number | null;
@@ -274,6 +276,8 @@ export const runUrl = (origin: unknown, id: string) => (typeof origin === "strin
 export const publicStatus = (s: CommitStatus, lang: Lang) => ({ state: s.state, error: s.error === null ? null : render(s.error, lang) });
 
 const OUTPUT_BYTES = 16 * 1024;
+/** これより短い値は、出力の中で伏せない */
+export const MASKED_CHARS = 4;
 export type TaskOutput = { tail: string; bytes: number; truncated: boolean };
 
 /**
@@ -281,7 +285,7 @@ export type TaskOutput = { tail: string; bytes: number; truncated: boolean };
  * 4文字より短い値は伏せない（ふつうの文字まで消すため）。複数行の値は、8文字以上の各行も伏せる
  */
 export function taskOutput(seen: { tail: string; bytes: number }, values: string[]): TaskOutput {
-  const parts = values.flatMap((v) => [v, ...v.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.length >= 8)]).filter((v) => v.length >= 4);
+  const parts = values.flatMap((v) => [v, ...v.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.length >= 8)]).filter((v) => v.length >= MASKED_CHARS);
   let tail = redact(seen.tail);
   for (const v of [...new Set(parts)].sort((a, b) => b.length - a.length)) tail = tail.split(v).join("[redacted]");
   const bytes = new TextEncoder().encode(tail);

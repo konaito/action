@@ -48,6 +48,14 @@ function openPage(search: string) {
   return { els, seen, replaced, writes: requests.filter((r) => !r.startsWith("GET ")) };
 }
 
+test("上限の URL は設定の欄を開くだけで、値を URL から読まず、何も送らない", () => {
+  const p = openPage("?enter=limits&lim-monthlyHours=744&monthlyHours=744");
+  expect(p.seen).toEqual(["scroll lim-monthlyHours", "focus lim-monthlyHours"]);
+  expect([p.els.get("settings")!.open, p.els.get("lim-monthlyHours")?.value ?? ""]).toEqual([true, ""]);
+  expect(p.replaced).toEqual(["/action"]);
+  expect(p.writes).toEqual([]);
+});
+
 test("道具が返す URL は秘密の欄を開くだけで、値は URL から読まず、何も送らない", () => {
   const value = "ghp_" + "a".repeat(36);
   const gh = openPage(`?enter=github-token&gh-owner=acme&gh-token=${value}&value=${value}`);
