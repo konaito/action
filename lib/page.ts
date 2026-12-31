@@ -9,6 +9,9 @@ const googleLink = (path: string, label: string) => `<a href="https://console.cl
 const GOOGLE_PERSONAL_MODE = "auth/overview/personal?apis=ws,wsmcp,tasksmcp&amp;clientType=web&amp;isAgent=true";
 const GMAIL_SCOPE = PRESETS.find((p) => p.name === "gmail")!.scope;
 
+/** 外部の MCP の欄を開く URL で、画面が URL の欄に入れてよい形。問い合わせと利用者名は入らない（lib/mcp-tools/connections.ts） */
+export const MCP_ENTRY_URL = /^(?=.{1,512}$)https:\/\/[a-z0-9.-]+(:[0-9]{1,5})?\/[A-Za-z0-9._~%\/-]*$/;
+
 /** script に埋める JSON。</script> で途中で閉じないようにする */
 const embed = (v: unknown) => JSON.stringify(v).replace(/</g, "\\u003c");
 
@@ -564,10 +567,11 @@ function showEnvEntry() {
   $("env-section").scrollIntoView();
   $("env-value").focus();
 }
-// The links get_github_token_entry_link and get_claude_key_entry_link return (lib/mcp-tools/keys.ts) open one of these secret fields. Only the listed fields are filled from the URL. The secret is never read from it, and nothing is submitted here
+// The links the get_..._entry_link tools return (lib/mcp-tools/keys.ts, connections.ts) open one of these secret fields. Only the listed fields are filled from the URL. The secret is never read from it, and nothing is submitted here
 const ENTRIES = new Map([
   ["claude-key", { secret: "key", fill: {} }],
   ["github-token", { secret: "gh-token", fill: { "gh-owner": /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/ } }],
+  ["mcp-token", { secret: "mcp-token", fill: { "mcp-name": ${SERVER_NAME}, "mcp-url": ${MCP_ENTRY_URL} } }],
 ]);
 function showEntry() {
   const q = new URLSearchParams(location.search);
@@ -578,6 +582,7 @@ function showEntry() {
     const value = q.get(id) || "";
     if (!shape.test(value)) continue;
     $(id).value = value;
+    if (id === "mcp-url") needMcpToken(true);
     if ($(id).oninput) $(id).oninput();
   }
   $(entry.secret).closest("section").scrollIntoView();
@@ -704,12 +709,21 @@ async function deleteMcp(name, button) {
   closeMcp();
   loadMcp();
 }
+// A URL that came from a link may point anywhere, so it can only be saved with a token. Signing in (OAuth) needs a URL the owner typed here
+let mcpFromLink = false;
+const mcpTokenHint = $("mcp-token").placeholder;
 const mcpAction = () => {
-  const signIn = $("mcp-token").value === "";
+  const signIn = !mcpFromLink && $("mcp-token").value === "";
   $("mcp-add").textContent = t(signIn ? "mcp_connect" : "mcp_add");
 };
+function needMcpToken(on) {
+  mcpFromLink = on;
+  $("mcp-token").required = on;
+  $("mcp-token").placeholder = on ? t("mcp_token_required") : mcpTokenHint;
+  mcpAction();
+}
 $("mcp-token").oninput = mcpAction;
-mcpAction();
+needMcpToken(false);
 async function showConnected() {
   const name = new URLSearchParams(location.hash.slice(1)).get("mcp");
   await loadMcp();
@@ -815,12 +829,12 @@ $("mcp-tools").onsubmit = async (e) => {
 $("mcp-form").onsubmit = async (e) => {
   e.preventDefault();
   const token = $("mcp-token").value;
-  if (!token) { connectMcp($("mcp-name").value, $("mcp-url").value, $("mcp-add")); return; }
+  if (!token) { if (!mcpFromLink) connectMcp($("mcp-name").value, $("mcp-url").value, $("mcp-add")); return; }
   $("mcp-token").value = "";
   mcpAction();
   $("mcp-add").disabled = true;
   $("mcp-state").textContent = t("mcp_adding");
-  if (await act("mcp", json("PUT", { name: $("mcp-name").value, url: $("mcp-url").value, token }), "mcp-error")) { $("mcp-name").value = ""; $("mcp-url").value = ""; closeMcp(); await loadMcp(); }
+  if (await act("mcp", json("PUT", { name: $("mcp-name").value, url: $("mcp-url").value, token }), "mcp-error")) { $("mcp-name").value = ""; $("mcp-url").value = ""; needMcpToken(false); closeMcp(); await loadMcp(); }
   $("mcp-state").textContent = "";
   $("mcp-add").disabled = false;
 };

@@ -64,7 +64,7 @@ const ok = (value: object): CallToolResult => ({ content: [{ type: "text", text:
 const INSTRUCTIONS =
   "The action app runs Claude Code in the owner's Cloudflare account. create_run sends a GitHub issue to it and returns at once. The run works for up to about 30 minutes and opens a pull request. Use get_run to see its state, pull request and error. list_sessions, get_session and get_status only read: past sessions, the container, and usage limits.";
 const ADMIN_INSTRUCTIONS =
-  " This connection is the owner's own sign-in, so it also has tools that manage the action app. Never take a key, token or password as a tool argument or ask the user to paste one into the chat: set_repo_env without value returns a link where the user enters it on the action page.";
+  " This connection is the owner's own sign-in, so it also has tools that manage the action app. Never take a key, token or password as a tool argument or ask the user to paste one into the chat: set_repo_env without value, and the tools whose names end in _entry_link, return a link where the user enters it on the action page.";
 
 function server(backend: McpBackend, who: McpWho, origin: string, lang: Lang, client: string | null) {
   const failed = (error: Text, extra: object = {}): CallToolResult => ({ content: [{ type: "text", text: JSON.stringify({ ...errorBody(error, lang), ...extra }) }], isError: true });

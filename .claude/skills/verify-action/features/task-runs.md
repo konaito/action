@@ -5,7 +5,7 @@
 ## Sub-features
 - `POST /api/runs` に `{repo, task}` を送ると、repo の既定のブランチの先頭の commit の `.action/tasks.json` を読み、その task の命令をコンテナで1回走らせる。202 の run は `kind` が `task` で、`commit` に読んだ commit が入る
 - 終了コード0で `done`、0以外で `failed`（`error.kind` が `exit`、`exitCode` に値）。t3 のスレッドを作らず、PR を探さず、issue に書かない
-- `GET /api/runs/:id` だけが `output`（出力の末尾16KiB）を返す。`env` で渡した repo の環境変数の値は `[redacted]` に替わる
+- `output`（出力の末尾16KiB）を読めるのは、`GET /api/runs/:id`、画面の `/action/runs/:id`、本人の接続の MCP の `get_run_output` だけである。`env` で渡した repo の環境変数の値は `[redacted]` に替わる
 - `timeoutMinutes` を過ぎると、命令の組を止めて `failed`（`timeout`）にする
 - `env` の名前が repo の環境変数に無いと、命令を走らせずに `failed`（`needs-env`）にする。値を保存しても続きの run は並ばない
 - ファイルが無い、決まりに合わない、名前が無いときは 400（`task_invalid`、`task_not_found`）。同じ repo の同じ task が動いている間は 409

@@ -377,6 +377,9 @@ const ERRORS = {
   // ---- ここまで: GitHub と Claude の鍵
 
   // ---- MCP の道具: 外部の MCP と API トークン。この群の文は、次の行との間に足す
+  api_token_ambiguous: ["Several API tokens have this name. Pass createdAt from list_api_tokens too", "この名前の API トークンは複数あります。list_api_tokens の createdAt も渡してください"],
+  mcp_entry_name_taken: ["A server with this name is saved with another URL or signs in with OAuth. Use another name, or delete it first", "この名前のサーバは、別の URL か OAuth のログインで保存されています。別の名前にするか、先に消してください"],
+  mcp_entry_url_secret: ["This URL cannot go into a link: it has a query, or a part that looks secret. Leave url out and let the owner type it", "この URL はリンクに入れられません。問い合わせの値か、秘密と見える部分があります。url を省き、持ち主に入れてもらってください"],
   // ---- ここまで: 外部の MCP と API トークン
 
   // ---- MCP の道具: 履歴の会話、つなぎ、変更の案。この群の文は、次の行との間に足す
@@ -707,6 +710,7 @@ const SCRIPT = {
   mcp_item_signed_in: ["{allowed} of {total} tools allowed, signed in {time}", "道具 {total} 個のうち {allowed} 個を許可、{time} にログイン"],
   mcp_add: ["Add", "足す"],
   mcp_connect: ["Connect", "つなぐ"],
+  mcp_token_required: ["Token (required)", "トークン（必須）"],
   mcp_connect_preset: ["Connect {name}", "{name} をつなぐ"],
   mcp_connect_another: ["Connect another {name} account", "別の {name} のアカウントをつなぐ"],
   mcp_client_same: ["Use the one pasted for {name}", "{name} に貼ったものを使う"],
