@@ -1,8 +1,9 @@
 // コンテナの道具を、本物の台帳の Durable Object（偽のストレージ、コンテナ、GitHub）の上で呼ぶ
 import { beforeEach, expect, test } from "bun:test";
 import { api, boxOf, clock, MIN, pass, phaseOf, post, put, reset, run, stored, until } from "./cluster";
-import { answers, byToken, call, makeToken, refusal, tools, trace, value } from "./mcp-world";
+import { answers, byToken, call, HOST, makeToken, refusal, tools, trace, value } from "./mcp-world";
 import { publicMetrics } from "../../lib/mcp-tools/containers";
+import { LIMIT_KEYS } from "../../lib/limits";
 
 const READING = ["list_containers", "get_container", "get_container_metrics", "get_container_settings"];
 const STARTING = ["start_container"];
@@ -13,6 +14,7 @@ beforeEach(async () => {
   await reset({ MAX_CONTAINERS: "3" });
 });
 
+const ledger = api as unknown as Record<"setLimits" | "lowerLimits", (patch: Record<string, number>) => Promise<unknown>>;
 const audit = async () => (await value("list_audit_log", {})).entries.map((e: any) => [e.tool, e.name]);
 const envOf = (id: string) => boxOf(id).home.environment;
 const mainUp = async () => {
@@ -152,26 +154,68 @@ test("使用量は知っている数だけを返し、プロセス名の文字�
   });
 });
 
-test("設定は渡した項目だけを変え、null で設定ファイルの値に戻し、変えた項目の名前だけを記録する", async () => {
+const refusedRaise = async (name: string, args: object) => {
+  const before = await value("get_container_settings", {});
+  const r = await refusal(name, args);
+  expect([r.code, r.enterAt]).toEqual(["limit_raise_needs_owner", `${HOST}/action?enter=limits`]);
+  expect(await value("get_container_settings", {})).toEqual(before);
+  return r.error as string;
+};
+
+test("下げる変更と同じ値は通し、渡した項目だけを変え、変えた項目の名前だけを記録する", async () => {
   expect(await value("get_container_settings", {})).toMatchObject({ values: { idleMinutes: 15, monthlyHours: 40 }, saved: [] });
   await value("set_container_settings", { limits: { monthlyHours: 10 } });
-  const two = await value("set_container_settings", { limits: { idleMinutes: 30 } });
-  expect(two).toMatchObject({ values: { idleMinutes: 30, monthlyHours: 10 }, stops: null });
+  const two = await value("set_container_settings", { limits: { idleMinutes: 10 } });
+  expect(two).toMatchObject({ values: { idleMinutes: 10, monthlyHours: 10 }, stops: null });
   expect(two.saved.sort()).toEqual(["idleMinutes", "monthlyHours"]);
-  expect(await value("set_container_settings", { limits: { idleMinutes: 30 } })).toMatchObject({ values: { idleMinutes: 30 } });
-  expect(await value("set_container_settings", { limits: { idleMinutes: null } })).toMatchObject({ values: { idleMinutes: 15, monthlyHours: 10 }, saved: ["monthlyHours"] });
-  expect(await value("reset_container_settings", {})).toMatchObject({ values: { monthlyHours: 40 }, saved: [] });
-  await value("reset_container_settings", {});
+  expect(await value("set_container_settings", { limits: { idleMinutes: 10, monthlyHours: 10, sessionHours: 6 } })).toMatchObject({ values: { idleMinutes: 10 } });
   expect(await audit()).toEqual([
-    ["reset_container_settings", "monthlyHours"],
-    ["set_container_settings", "idleMinutes"],
     ["set_container_settings", "idleMinutes"],
     ["set_container_settings", "monthlyHours"],
   ]);
 });
 
+test("上げる変更は、項目ごとにどれも断り、画面の欄を開く URL を返して、何も記録しない", async () => {
+  const up = { monthlyHours: 41, sessionHours: 6.5, idleMinutes: 16, apiIdleMinutes: 4, parallelRuns: 3, runMinutes: 31 };
+  expect(Object.keys(up).sort()).toEqual([...LIMIT_KEYS].sort());
+  for (const [k, v] of Object.entries(up)) expect(await refusedRaise("set_container_settings", { limits: { [k]: v } })).toContain(k);
+  expect(await audit()).toEqual([]);
+});
+
+test("下げる項目と上げる項目が混ざった呼び出しは、全体を断る", async () => {
+  expect(await refusedRaise("set_container_settings", { limits: { monthlyHours: 10, idleMinutes: 16 } })).toContain("idleMinutes");
+  expect(await value("get_container_settings", {})).toMatchObject({ values: { monthlyHours: 40 }, saved: [] });
+});
+
+test("設定ファイルの値に戻すと上がる場合は、null でも reset でも断る。下がるか同じなら通す", async () => {
+  await value("set_container_settings", { limits: { monthlyHours: 10 } });
+  await refusedRaise("set_container_settings", { limits: { monthlyHours: null } });
+  await refusedRaise("reset_container_settings", {});
+  await ledger.setLimits({ monthlyHours: 100, idleMinutes: 30 });
+  expect(await value("set_container_settings", { limits: { idleMinutes: null } })).toMatchObject({ values: { idleMinutes: 15, monthlyHours: 100 } });
+  expect(await value("reset_container_settings", {})).toMatchObject({ values: { monthlyHours: 40 }, saved: [] });
+  expect(await value("reset_container_settings", {})).toMatchObject({ saved: [] });
+});
+
+test("並べて呼んでも、画面の保存が間に入っても、読んだ後に下がった値より上げない", async () => {
+  for (const [first, second] of [[5, 10], [10, 5]]) {
+    await ledger.setLimits({});
+    await Promise.all([first, second].map((idleMinutes) => call("set_container_settings", { limits: { idleMinutes } })));
+    expect((await value("get_container_settings", {})).values.idleMinutes).toBe(5);
+    await ledger.setLimits({});
+    await Promise.all([ledger.lowerLimits({ idleMinutes: first }), ledger.lowerLimits({ idleMinutes: second })]);
+    expect((await value("get_container_settings", {})).values.idleMinutes).toBe(5);
+  }
+  await ledger.setLimits({});
+  await Promise.all([ledger.setLimits({ idleMinutes: 5 }), ledger.lowerLimits({ idleMinutes: 10 })]);
+  expect((await value("get_container_settings", {})).values.idleMinutes).toBe(5);
+  await ledger.setLimits({});
+  await Promise.all([ledger.lowerLimits({ idleMinutes: 10 }), ledger.setLimits({ idleMinutes: 5 })]);
+  expect((await value("get_container_settings", {})).values.idleMinutes).toBe(5);
+});
+
 test("範囲の外と知らない項目は、画面と同じ理由で断り、何も変えない", async () => {
-  expect((await refusal("set_container_settings", { limits: { idleMinutes: 30, monthlyHours: 9999 } })).code).toBe("limit_out_of_range");
+  expect((await refusal("set_container_settings", { limits: { idleMinutes: 10, monthlyHours: 9999 } })).code).toBe("limit_out_of_range");
   expect((await refusal("set_container_settings", { limits: { idleMinutes: 1.5 } })).code).toBe("limit_out_of_range_integer");
   expect((await refusal("set_container_settings", { limits: { disabled: 0 } })).code).toBe("unknown_field");
   expect(await value("get_container_settings", {})).toMatchObject({ saved: [] });

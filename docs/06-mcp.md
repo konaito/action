@@ -62,14 +62,28 @@ PR への続き（`pr`、`text`）は受けない。任意の文を full-access 
 | `start_container` | `main` を起こす。`environmentId` を渡すと、その会話の台を起こす。受け付けた時点で返る | `environmentId` は任意 |
 | `stop_containers` | 全部の台を、保存して止める。動いている run と順番待ちの run は失敗になる | なし |
 | `get_container_settings` | 効いている上限、設定ファイルの値、保存した項目、範囲、台の大きさと単価 | なし |
-| `set_container_settings` | 渡した項目だけを変える。`null` の項目は設定ファイルの値に戻す | `limits`（例 `{"idleMinutes": 10}`） |
-| `reset_container_settings` | 全部の項目を設定ファイルの値に戻す | なし |
+| `set_container_settings` | 渡した項目だけを下げる。`null` の項目は設定ファイルの値に戻す。上がる変更は断る | `limits`（例 `{"idleMinutes": 10}`） |
+| `reset_container_settings` | 全部の項目を設定ファイルの値に戻す。上がる項目があれば断る | なし |
 
 起動、停止、台を起こす操作、上限の変更は、画面の API と同じ台帳の関数を通る。台を1つだけ止める道具は、画面に無いので出さない。
 
 - `stop_containers`、`set_container_settings`、`reset_container_settings` は `destructiveHint` が `true` である。上限を下げると、動いているコンテナが次の見回りで止まることがある。その理由は `stops` に入る
 - 画面の上限の保存は全部の項目を置き換える。`set_container_settings` は渡した項目だけを変える。AI が1項目を渡したときに、ほかの保存した値が戻らないようにするためである
-- 上限は、画面と同じ範囲まで上げられる。承認の画面は挟まない。設定のチャットの案が持つ「設定ファイルの値の2倍まで」（docs/11）は、この道具には掛からない
+- 上限を上げるのは、持ち主が画面で行う。費用が増える向きの変更は道具で断り（`limit_raise_needs_owner`）、設定の欄を開く URL（`enterAt`、`/action?enter=limits`）を返す。この URL は欄を開くだけで、値を埋めず、何も送らない
+- 下げる変更と、いまの値と同じ指定は通す。`null` と `reset_container_settings` で設定ファイルの値に戻すと上がる場合も断る。上がる項目が1つでもある呼び出しは、下がる項目も含めて全体を断る。断った回は何も変わらないので、変更の記録に残さない
+- 比べるのは、保存した値を含むいま効いている値である。判定と保存は台帳の中の1つの操作（`lowerLimits`）で行い、画面の保存とも順に流す。並べて呼んでも、読んだ後に下がった値より上がらない。画面の route の動きは変えていない
+- 項目ごとの向きは次のとおりで、`lib/limits.ts` の `COSTLIER` に置く。項目を足すと、向きを書くまで型検査が通らない。向きを決められない項目は「どちらも」にして、どの変更も断る
+
+| 項目 | 費用が増える向き | 理由 |
+| --- | --- | --- |
+| `monthlyHours` | 上げる | 月に動かせる時間が増える |
+| `sessionHours` | 上げる | 1回で動き続ける時間が延びる |
+| `idleMinutes` | 上げる | ターンの無いコンテナが動く時間が延びる |
+| `apiIdleMinutes` | 上げる | run の後にコンテナが動く時間が延びる |
+| `parallelRuns` | 上げる | 同時に動く run が増え、時間あたりの費用が増える |
+| `runMinutes` | 上げる | run 1件が使える時間が延びる |
+
+コンテナの大きさ（`instanceType`）と同時に動かすコンテナの数（`limits.containers`）は設定ファイルにだけ置くので、道具でも画面でも変えられない。
 - コンテナの中で作られる文は、そのまま返さない。最後のエラーは、文の引数に文字列があると（コマンドの出力とパスが入りうる）、`code` と「詳しくは画面」だけを返す。プロセス名は、英数字と `._-` のほかを `_` に置き換えて15文字で切る。画面の台帳のログは返さない
 - 変更の記録の名前は、起動が `main` か environmentId、停止が `all`、上限が変わった項目の名前である。動いているコンテナが無くて断った停止でも、順番待ちの run を失敗にした回は `queued-runs` として残す。動いている台への `start_container` も受け付けたものとして残す
 
@@ -103,7 +117,7 @@ PR への続き（`pr`、`text`）は受けない。任意の文を full-access 
 - 変更の記録の `name` は、トークンの owner（か `*`）と、Claude の鍵では `claude-key` である。`open_github_repo` は `repo` を残す
 - 無いトークンや鍵の削除と、すでに既定のトークンを選ぶ呼び出しは、何もしないので記録しない。開いている途中の同じ repo の呼び直しも同じである
 
-画面の欄を開く URL は `/action?enter=<欄の名前>` の形で、秘密でない欄の値だけを足せる（GitHub のトークンは `gh-owner`）。画面は `lib/page.ts` の `ENTRIES` にある欄だけを開いてフォーカスし、秘密の値を URL から読まず、何も送らない。欄を足すときは `ENTRIES` に1行足し、URL は `lib/mcp-tools/keys.ts` の `entryUrl` で作る。
+画面の欄を開く URL は `/action?enter=<欄の名前>` の形で、秘密でない欄の値だけを足せる（GitHub のトークンは `gh-owner`。上限の欄は値を足せない）。画面は `lib/page.ts` の `ENTRIES` にある欄だけを開いてフォーカスし、秘密の値を URL から読まず、何も送らない。欄を足すときは `ENTRIES` に1行足し、URL は `lib/mcp-tools/keys.ts` の `entryUrl` で作る。
 
 #### 外部の MCP と API トークン
 
@@ -351,7 +365,7 @@ t3 の画面の端末で流す。
 | コンテナのメモリの使用量（`/action/api/metrics`） | `get_container_metrics` |
 | コンテナの起動、停止 | `start_container`、`stop_containers` |
 | 止まった台の状態を読む、起こす | `get_container`、`start_container`（`environmentId`） |
-| コンテナの設定を読む、変える、設定ファイルの値に戻す | `get_container_settings`、`set_container_settings`、`reset_container_settings` |
+| コンテナの設定を読む、変える、設定ファイルの値に戻す | `get_container_settings`、`set_container_settings`、`reset_container_settings`。上げる変更は画面だけ |
 
 #### 設定、既定のモデル、鍵の有無
 

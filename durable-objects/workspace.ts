@@ -63,6 +63,7 @@ import { tasksFileOrLegacy } from "../lib/legacy-names";
 import { applyT3Defaults, Lifecycle, type Env, type LedgerKey, type Phase, type Result, type Session, type Unit } from "../lib/lifecycle";
 import {
   checkOverrides,
+  costlier,
   containerLimit,
   costRates,
   effectiveLimits,
@@ -2624,7 +2625,19 @@ class WorkspaceObject extends DurableObject<Env> {
    * 保存では止めず、alarm も予約しない。下げた値は、次の見回り（1分ごと）と次の run から効く。
    * stops は、動いているコンテナが次の見回りで止まるときの理由。使った時間（usage）には触らない
    */
-  async setLimits(input: unknown): Promise<{ ok: true; stops: StopReason | null } | { ok: false; error: Text }> {
+  setLimits(input: unknown): Promise<{ ok: true; stops: StopReason | null } | { ok: false; error: Text }> {
+    return this.inLimitTurn(() => this.saveLimits(input));
+  }
+
+  /** 上限の保存は1つずつ順に流す。lowerLimits の判定と保存の間に、ほかの保存を入れないため */
+  private limitTurn: Promise<unknown> = Promise.resolve();
+  private inLimitTurn<T>(f: () => Promise<T>): Promise<T> {
+    const run = this.limitTurn.then(f);
+    this.limitTurn = run.catch(() => {});
+    return run;
+  }
+
+  private async saveLimits(input: unknown): Promise<{ ok: true; stops: StopReason | null } | { ok: false; error: Text }> {
     const c = checkOverrides(input);
     if (!c.ok) return c;
     const file = fileLimits(this.env);
@@ -2641,11 +2654,20 @@ class WorkspaceObject extends DurableObject<Env> {
     return { ok: true, stops };
   }
 
-  /** 渡した項目だけを替えて setLimits に通す。null の項目は設定ファイルの値に戻る。同じ呼び出しの中で読んで書くので、同時の変更を落とさない */
-  async patchLimits(patch: Record<string, number | null>) {
-    const o = await this.overrides();
-    const values = effectiveLimits(this.env, o);
-    return this.setLimits({ ...Object.fromEntries(LIMIT_KEYS.filter((k) => k in o).map((k) => [k, values[k]])), ...patch });
+  /**
+   * MCP の道具の変更。渡した項目だけを替え、null の項目は設定ファイルの値に戻す。patch が null なら全部を戻す。
+   * 費用が増える向きの項目が1つでもあれば、何も保存しない
+   */
+  lowerLimits(patch: Record<string, number | null> | null): Promise<{ ok: true; stops: StopReason | null } | { ok: false; error: Text }> {
+    return this.inLimitTurn(async () => {
+      const o = await this.overrides();
+      const now = effectiveLimits(this.env, o);
+      const c = checkOverrides(patch === null ? {} : { ...Object.fromEntries(LIMIT_KEYS.filter((k) => k in o).map((k) => [k, now[k]])), ...patch });
+      if (!c.ok) return c;
+      // checkOverrides は null を落とすので、戻す項目は設定ファイルの値で比べる
+      const raised = costlier(now, effectiveLimits(this.env, c.value));
+      return raised.length ? { ok: false, error: msg("limit_raise_needs_owner", { names: raised.join(", ") }) } : this.saveLimits(c.value);
+    });
   }
 
   /** main の t3 の既定のモデルを、画面で選んだ既定（無ければ DEFAULT_MODEL）にする */

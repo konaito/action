@@ -5,6 +5,7 @@ import { LIMIT_KEYS, LIMIT_RANGE, type StopReason } from "../limits";
 import { msg, type Text } from "../messages";
 import type { StatusSource } from "../meta";
 import { isEnvironmentId } from "../routing";
+import { entryUrl } from "./keys";
 import { attempt, changed, errorOf, tool, type AdminTool, type Kit } from "./kit";
 
 type Done = { ok: true } | { ok: false; error: Text };
@@ -23,8 +24,7 @@ export type ContainerBackend = {
   startEnvironment(env: string): Promise<Done>;
   stop(): Promise<Done>;
   settings(): Promise<{ values: Record<string, number>; file: Record<string, number>; saved: string[] }>;
-  patchLimits(patch: Record<string, number | null>): Promise<{ ok: true; stops: StopReason | null } | { ok: false; error: Text }>;
-  setLimits(input: object): Promise<{ ok: true; stops: StopReason | null } | { ok: false; error: Text }>;
+  lowerLimits(patch: Record<string, number | null> | null): Promise<{ ok: true; stops: StopReason | null } | { ok: false; error: Text }>;
 };
 
 const READ = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
@@ -52,10 +52,13 @@ export function publicMetrics(m: object) {
 
 export function containerTools(kit: Kit, backend: ContainerBackend): AdminTool[] {
   const settingsNow = async () => kit.ok(await backend.settings());
-  const change = async (apply: () => ReturnType<ContainerBackend["setLimits"]>) => {
+  const change = async (patch: Record<string, number | null> | null) => {
     const before = await backend.settings();
-    const { r, after } = await attempt({ name: "limits" }, async () => ({ r: await apply(), after: await backend.settings() }));
-    if (!r.ok) return kit.failed(r.error);
+    const { r, after } = await attempt({ name: "limits" }, async () => ({ r: await backend.lowerLimits(patch), after: await backend.settings() }));
+    if (!r.ok) {
+      const owners = typeof r.error !== "string" && r.error.code === "limit_raise_needs_owner";
+      return kit.failed(r.error, owners ? { enterAt: entryUrl(kit.origin, "limits") } : undefined);
+    }
     const moved = LIMIT_KEYS.filter((k) => before.values[k] !== after.values[k] || before.saved.includes(k) !== after.saved.includes(k));
     const result = kit.ok({ values: after.values, file: after.file, saved: after.saved, stops: r.stops });
     return moved.length ? changed({ name: moved.join(",") }, result) : result;
@@ -150,18 +153,18 @@ export function containerTools(kit: Kit, backend: ContainerBackend): AdminTool[]
     tool({
       name: "set_container_settings",
       title: "Change container settings",
-      description: `Change only the limits given; null puts that one back to the config file value. Ranges: ${RANGES}. No redeploy. Lowering a limit can stop a running container at the next check, within a minute (stops says why). Raising one raises what can be spent: change only what the user asked for.`,
+      description: `Lower only the limits given; null puts that one back to the config file value. A call that would raise any limit, including through null, is refused as a whole and changes nothing: only the owner raises limits, on the action page. Show the user the returned enterAt link. Ranges: ${RANGES}. No redeploy. Lowering a limit can stop a running container at the next check, within a minute (stops says why).`,
       inputSchema: z.object({ limits: z.record(z.string(), z.number().nullable()).describe("For example {\"idleMinutes\": 10}") }),
       annotations: RISKY,
-      run: ({ limits }) => change(() => backend.patchLimits(limits)),
+      run: ({ limits }) => change(limits),
     }),
     tool({
       name: "reset_container_settings",
       title: "Reset container settings",
-      description: "Put every limit back to the config file value. This can lower or raise limits, and can stop a running container at the next check.",
+      description: "Put every limit back to the config file value. Refused when that would raise any limit: only the owner raises limits, on the action page, which the returned enterAt link opens. Can stop a running container at the next check.",
       inputSchema: z.object({}),
       annotations: RISKY,
-      run: () => change(() => backend.setLimits({})),
+      run: () => change(null),
     }),
   ];
 }
