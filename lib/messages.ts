@@ -380,6 +380,8 @@ const ERRORS = {
   // ---- ここまで: 外部の MCP と API トークン
 
   // ---- MCP の道具: 履歴の会話、つなぎ、変更の案。この群の文は、次の行との間に足す
+  history_open_failed: ["Could not open the conversation. Details are on the action page", "会話を開けませんでした。詳しくは画面で確かめてください"],
+  link_target_required: ["Give exactly one of id and threadId", "id と threadId のどちらか1つを指定してください"],
   // ---- ここまで: 履歴の会話、つなぎ、変更の案
 } as const satisfies Record<string, Pair>;
 

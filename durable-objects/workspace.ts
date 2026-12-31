@@ -875,6 +875,11 @@ class WorkspaceObject extends DurableObject<Env> {
     await this.ledgerOnly();
     return this.changes.pending();
   }
+  /** MCP の list_settings_changes。フォームの値（nonce）を含まない */
+  async settingsChange(id: string): Promise<ChangeView | null> {
+    await this.ledgerOnly();
+    return this.changes.view(id);
+  }
   async decideSettingsChange(id: string, approve: boolean, nonce: unknown): Promise<ChangeView | "refused" | null> {
     await this.ledgerOnly();
     return this.changes.decide(id, approve, nonce);
@@ -1303,6 +1308,10 @@ class WorkspaceObject extends DurableObject<Env> {
   /** GET /action/api/links?thread= の中身 */
   async linkOf(thread: string): Promise<LinkView<StoredLink>> {
     await this.pollStarts();
+    return this.peekLink(thread);
+  }
+  /** linkOf から、コンテナの頼みを拾う手前を除いた読み取り。MCP の道具は、読むだけでつなぎが始まらないようにこちらを呼ぶ */
+  async peekLink(thread: string): Promise<LinkView<StoredLink>> {
     const id = ((await this.kv.get<string[]>(`linkBy:${thread}`)) ?? [])[0];
     const link = id ? await this.getLink(id) : undefined;
     if (!link) return { link: null, role: null };
@@ -1348,6 +1357,10 @@ class WorkspaceObject extends DurableObject<Env> {
   async link(id: string) {
     return (await this.getLink(id)) ?? null;
   }
+  /** MCP の list_conversation_links */
+  async linkList() {
+    return this.allLinks();
+  }
   async hiddenThreads() {
     return hiddenThreads(await this.sessionList(), await this.allLinks(), (await this.session())?.startedAt);
   }
@@ -1375,7 +1388,7 @@ class WorkspaceObject extends DurableObject<Env> {
   }
 
   /**
-   * 元の会話に戻す。本人の「戻す」（POST /action/api/links/revert と /action/links/<id>）だけが呼ぶ。
+   * 元の会話に戻す。本人の「戻す」（POST /action/api/links/revert と /action/links/<id>）と、MCP の revert_conversation_link だけが呼ぶ。
    * 先に控えを戻した形にしてから、対象の会話を止めてアーカイブする。止められない、アーカイブできないときも戻した形は変えず、
    * 結果を控えに残す。もう一度呼ぶと、できていないところだけをやり直す
    */
