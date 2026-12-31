@@ -54,11 +54,35 @@ PR への続き（`pr`、`text`）は受けない。任意の文を full-access 
 
 #### コンテナ
 
-まだ無い。
+| 名前 | 働き | 引数 |
+| --- | --- | --- |
+| `list_containers` | `main`（状態、最後に止まった理由、最後のエラー、起動の段の時間）と、別の台（environmentId、repo、起動中と数えているか）の一覧。起動中のものが先 | `limit`（1〜100、既定50）は任意 |
+| `get_container` | environmentId の台の状態と最後のエラー。台は起こさない | `environmentId` |
+| `get_container_metrics` | `main` のメモリ、CPU、大きいプロセス、ターンの数。止まっていれば `not_running` | なし |
+| `start_container` | `main` を起こす。`environmentId` を渡すと、その会話の台を起こす。受け付けた時点で返る | `environmentId` は任意 |
+| `stop_containers` | 全部の台を、保存して止める。動いている run と順番待ちの run は失敗になる | なし |
+| `get_container_settings` | 効いている上限、設定ファイルの値、保存した項目、範囲、台の大きさと単価 | なし |
+| `set_container_settings` | 渡した項目だけを変える。`null` の項目は設定ファイルの値に戻す | `limits`（例 `{"idleMinutes": 10}`） |
+| `reset_container_settings` | 全部の項目を設定ファイルの値に戻す | なし |
+
+起動、停止、台を起こす操作、上限の変更は、画面の API と同じ台帳の関数を通る。台を1つだけ止める道具は、画面に無いので出さない。
+
+- `stop_containers`、`set_container_settings`、`reset_container_settings` は `destructiveHint` が `true` である。上限を下げると、動いているコンテナが次の見回りで止まることがある。その理由は `stops` に入る
+- 画面の上限の保存は全部の項目を置き換える。`set_container_settings` は渡した項目だけを変える。AI が1項目を渡したときに、ほかの保存した値が戻らないようにするためである
+- 上限は、画面と同じ範囲まで上げられる。承認の画面は挟まない。設定のチャットの案が持つ「設定ファイルの値の2倍まで」（docs/11）は、この道具には掛からない
+- コンテナの中で作られる文は、そのまま返さない。最後のエラーは、文の引数に文字列があると（コマンドの出力とパスが入りうる）、`code` と「詳しくは画面」だけを返す。プロセス名は、英数字と `._-` のほかを `_` に置き換えて15文字で切る。画面の台帳のログは返さない
+- 変更の記録の名前は、起動が `main` か environmentId、停止が `all`、上限が変わった項目の名前である。動いているコンテナが無くて断った停止でも、順番待ちの run を失敗にした回は `queued-runs` として残す。動いている台への `start_container` も受け付けたものとして残す
 
 #### 設定、既定のモデル、鍵の有無
 
-まだ無い。
+| 名前 | 働き | 引数 |
+| --- | --- | --- |
+| `get_setup_state` | Claude の鍵の有無、保存した GitHub のトークン（owner と既定）、既定のモデルと候補、最後に画面から開いた repo、新しい退避の時刻と大きさ、古い退避から戻した記録を読む | なし |
+| `set_default_model` | run の既定のモデルを選ぶ。`null` で最初の値に戻す | `model` |
+
+`get_setup_state` は画面の `/action/api/status` と同じ台帳の値から、挙げた項目だけを返し、コンテナを起こさない。鍵とトークンの値、GitHub のログイン名、ログは返さない。GitHub の owner の名前は、トークンを見分けるために返す。コンテナの状態と時間は `get_status`、コンテナの設定はコンテナの群の道具で読む。
+
+`set_default_model` は画面と同じ `setDefaultModel` を通る。前後の空白は落とし、空の文字は `null` と同じに扱う。鍵やトークンの形の値は `model_invalid` で断る。候補に無い名前も、画面と同じく受ける。動いているコンテナにはその場で入り、止まっていれば次の起動で入る。
 
 #### GitHub と Claude の鍵
 
@@ -265,18 +289,19 @@ t3 の画面の端末で流す。
 | 画面の操作 | MCP の道具 |
 | --- | --- |
 | コンテナの状態、次に止まる時刻、今月の時間 | もうある（`get_status`） |
-| コンテナのメモリの使用量（`/action/api/metrics`） | 後で足す |
-| コンテナの起動、停止 | 後で足す |
-| 止まった台の状態を読む、起こす | 後で足す |
-| コンテナの設定を読む、変える、設定ファイルの値に戻す | 後で足す |
+| コンテナの最後のエラー、止まった理由、別の台の一覧 | `list_containers` |
+| コンテナのメモリの使用量（`/action/api/metrics`） | `get_container_metrics` |
+| コンテナの起動、停止 | `start_container`、`stop_containers` |
+| 止まった台の状態を読む、起こす | `get_container`、`start_container`（`environmentId`） |
+| コンテナの設定を読む、変える、設定ファイルの値に戻す | `get_container_settings`、`set_container_settings`、`reset_container_settings` |
 
 #### 設定、既定のモデル、鍵の有無
 
 | 画面の操作 | MCP の道具 |
 | --- | --- |
-| 鍵とトークンの保存の有無、repo を開く状況、退避の時刻 | 後で足す（値は返さない） |
-| 既定のモデルを読む | もうある（`get_status`） |
-| 既定のモデルを変える | 後で足す |
+| 鍵とトークンの保存の有無、repo を開く状況、退避の時刻 | `get_setup_state`（値は返さない） |
+| 既定のモデルを読む | もうある（`get_status`）。保存した値と候補は `get_setup_state` |
+| 既定のモデルを変える、最初の値に戻す | `set_default_model` |
 | 設定のチャットを開く、t3 の画面を開く | 足さない。画面を開くだけの操作である |
 
 #### GitHub と Claude の鍵
