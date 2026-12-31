@@ -1,6 +1,6 @@
 // コンテナの外向きの通信のうち、Worker が断るもの（docs/06-mcp.md の「コンテナから届かないこと」）。
 // - 自分のホストの /api/mcp と下の道。信用できない文を読むエージェントが、本人の権限の道具を呼べないようにする。
-//   ほかの道は、公開先に送り直す。送り直した要求も Access を通る（compatibility flag の global_fetch_strictly_public）
+//   ほかの道は、公開先に送り直す。送り直しが Access を通るように compatibility flag の global_fetch_strictly_public を付ける（本番では未確認）
 // - claude.ai のコネクタの中継。本人が Claude.ai にログインしたコンテナから、claude.ai に足した action のコネクタを呼べないようにする
 import { GATEWAY_HEADER } from "./mcp-servers";
 

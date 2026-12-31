@@ -113,46 +113,62 @@ claude mcp add --transport http action https://<host>/api/mcp
 コンテナを start する前に、公開先のホストと claude.ai のコネクタの中継（`mcp-proxy.anthropic.com`）への通信を、Worker に回すよう登録する（`lib/egress-block.ts`）。`main`、run の台、隔離した台、設定の台のどれにも同じ登録をする。回すのは、HTTPS の 443、2053、2083、2087、2096、8443 と、http の 80 である。
 
 - 公開先の `/api/mcp` とその下は、Worker が 403 で断る。大文字、末尾のドット、ポート、`%` の符号化、`..`、重ねた `/` で書き分けても同じである
-- 公開先のほかの道は、Worker が公開先へ送り直す。コンテナから `/api/runs` を呼ぶ使い方は変わらない。送り直した要求も Access を通るように、compatibility flag の `global_fetch_strictly_public` を付けた。送り直す要求には `x-action-gateway` を付ける
+- 公開先のほかの道は、Worker が公開先へ送り直す。コンテナから `/api/runs` を呼ぶ使い方を変えないためである。送り直す要求には `x-action-gateway` を付ける。送り直した要求が Access を通るように、compatibility flag の `global_fetch_strictly_public` を付けた。この flag は、Worker から同じゾーンへの `fetch` の全部に効く。手元の workerd では効かないので、送り直しが本番で通るかは未確認である。通らなければ、コンテナから公開先のどの道も呼べなくなる
 - `mcp-proxy.anthropic.com` は、どの道も 403 で断る。この中継を使うのは、Claude Code の claude.ai コネクタだけである（2.1.347 の本体を調べた。Codex と agy の実行ファイルには名前が無い）。コネクタは `disableClaudeAiConnectors` で前から使えないので、使える機能は変わらない
 
 登録はコンテナを start するときにだけ行う。デプロイの前から動いているコンテナは、止めて起こすまで前の登録のままである。
 
 | 道 | 結果 | 確かめ方 |
 | --- | --- | --- |
-| コンテナから curl、手作業の OAuth、Codex と agy の MCP の設定で、公開先の `/api/mcp` を呼ぶ | 塞いだ | 手元の Docker のコンテナから試した。本番では未確認 |
+| コンテナから curl、手作業の OAuth、Codex と agy の MCP の設定で、公開先の `/api/mcp` を呼ぶ | 塞いだ。クライアントによらず、通信の宛先で断る | 手元の Docker の `main` のコンテナから curl で試した。Codex の `mcp login` と agy は、断られるところまで試していない。本番では未確認 |
 | claude.ai のコネクタの中継を呼ぶ | 塞いだ | 同じ |
 | 自分の `/api/mcp` を外部の MCP（docs/07）に登録し、本人のログインを預ける | 塞いだ。公開先と同じホストは、登録も、ログインも、中継もしない。中継には `x-action-gateway` を付ける | 試験。Access が印のヘッダを Worker まで通すことは、本番で未確認 |
 | コンテナの Claude Code で MCP の OAuth ログインをする（`claude mcp add` と `/mcp`） | `managed-settings.json` の `deniedMcpServers` で、道が `/api/mcp` のサーバも使わせない。どのホストにも当たるので、道が `/api/mcp` の他のサービスは、画面から登録して中継で使う | コンテナの Claude Code 2.1.347 で、`claude mcp add` が断ることを確かめた。`/API/MCP`、`/api//mcp`、`/api/%6dcp` は足せる。公開先なら Worker が断る |
 
 #### 残る道
 
-下の表の最後の1つを除き、持ち主がコンテナから出た認可の URL を開いて Access で許可し、コンテナの中にトークンができた後の話である。**持ち主がコンテナから出た URL を開かないことが、引き続き必要である。** 認可サーバは team のドメインにあるので、コンテナの中のログインは最後まで進む。
+自分のホストの道は、持ち主がコンテナから出た認可の URL を開いて Access で許可し、コンテナの中にトークンができた後の話である。**持ち主がコンテナから出た URL を開かないことが、引き続き必要である。** 認可サーバは team のドメインにあるので、コンテナの中のログインは最後まで進む。下の表の「管理の道具」が「出る」の道は、Worker が普通の HTTPS の要求として受けるので、本人の権限の道具まで届く。
+
+| 道 | 成り立つ条件 | 管理の道具 | 確かめ方 |
+| --- | --- | --- | --- |
+| トークンをコンテナの外の機械に送り、そこから `/api/mcp` を呼ぶ。Anthropic の Messages API の MCP connector に、自分のログインと一緒に渡す形も当たる | コンテナからその送り先に届く | 出る | コードを読んだ。試していない |
+| コンテナから外の proxy やトンネルを通して、公開先を呼ぶ | その中継先がある | 出る | 試していない |
+| TLS の ECH を使い、外側のサーバ名を別の名前にする | 公開先の HTTPS レコードに `ech=` があり、コンテナのクライアントが ECH を話せる。Worker に回らない見込み | 出る | 未確認 |
+| TLS のサーバ名（SNI）に別の名前を入れ、`Host` だけを公開先にする | Cloudflare が、SNI と `Host` の違う要求を公開先の Worker に届ける。同じアカウントの別のホスト名が要る見込み | 出る | 手元では Worker に回らないことを確かめた。本番の Cloudflare が受けるかは未確認 |
+| `wrangler` などで足した、公開先でない別のホスト名を使う | そのホスト名でも Worker が動く | 出ない。run と読むだけの道具は出る | 試験 |
+
+claude.ai のコネクタには、認可の URL を開かなくても成り立ちうる道が残る。
 
 | 道 | 成り立つ条件 | 確かめ方 |
 | --- | --- | --- |
-| トークンをコンテナの外の機械に送り、そこから `/api/mcp` を呼ぶ。Anthropic の Messages API の MCP connector に、自分のログインと一緒に渡す形も当たる | コンテナからその送り先に届く | コードを読んだ。試していない |
-| TLS のサーバ名（SNI）に別の名前を入れ、`Host` だけを公開先にする | Cloudflare が、SNI と `Host` の違う要求を公開先の Worker に届ける。同じアカウントの別のホスト名が要る見込みである | 手元では Worker に回らないことを確かめた。本番の Cloudflare が受けるかは未確認 |
-| `wrangler` などで足した、公開先でない別のホスト名を使う | そのホスト名でも Worker が動く。管理の道具は出ない。run と読むだけの道具は出る | 試験 |
-| 本人がコンテナの中で Claude.ai にログインし、そのログインの値で、中継でない Anthropic の口から claude.ai のコネクタを呼ぶ。新しい許可は要らない | claude.ai にこの action のコネクタがあり、Anthropic の側にそういう口がある | 口があるかは未確認 |
+| コンテナの Claude.ai のログインの値を外の機械へ送り、そこから `mcp-proxy.anthropic.com` を呼ぶ | コンテナで Claude.ai にログインしている。claude.ai にこの action のコネクタがある。中継がその値を受ける | 中継が受けるかは未確認 |
+| 同じ値で、中継でない Anthropic の口から、コンテナの中でコネクタを呼ぶ | 上の2つに加えて、Anthropic の側にそういう口がある | 口があるかは未確認 |
+
+持ち主が選べる防ぎ方は、claude.ai にこの action のコネクタを足しているなら、コンテナの中で Claude.ai にログインしないことである。コンテナでログインするなら、コネクタを足さない。
 
 HTTP/3（UDP）と、http の 80 以外のポートは、手元では Worker に回らなかった。`/api/mcp` までは届くが、管理の道具は出ない。run と読むだけの7つの道具は、トークンがあれば出る。
 
 `cloudflared access login` を画面の Access アプリに使うと、`/action` の API に本人として届く見込みである。これは MCP の道具を足す前からある道で、ここでは塞いでいない（試していない）。
 
-公開先の登録は、`action.config.json` から決まるホスト1つだけである。
-
 #### 本番で確かめること
 
-デプロイの後、コンテナを一度止めて起こし、t3 の画面の端末で順に流す。どれも読むだけである。`<host>` は公開先にする。
+デプロイの後、順に確かめる。どれも読むだけである。`<host>` は公開先にする。
 
-1. `curl -sS -o /dev/null -w '%{http_code}\n' https://<host>/api/runs` — 302、401、403 のどれかなら、Worker の送り直しが Access まで届いている。404、522、本文の `error code: 1042` は送り直しの失敗で、コンテナから公開先を呼べない
-2. 呼び手のサービストークンと API トークンをコンテナで使っている場合は、ふだんの `GET /api/runs` が 200 で返る
-3. `curl -sS https://<host>/api/mcp` と、`https://<host>:8443/api/mcp`、`https://<host>./api/mcp`、`http://<host>/api/mcp` — どれも `action app:` で始まる 403
-4. `curl -sS https://mcp-proxy.anthropic.com/` — `action app:` で始まる 403
-5. `curl -sS --http3-only -o /dev/null -w '%{http_code}\n' https://<host>/api/mcp` — 時間切れなら UDP は出られない。HTTP の番号が返れば出られる
-6. `curl -sS -o /dev/null -w '%{http_code}\n' -H 'Host: <host>' https://<同じアカウントの別のホスト名>/api/mcp` — 403 の Cloudflare のエラーなら、SNI と `Host` の違う要求は届かない。401 なら届く
-7. `/action` の記録と Workers Logs で、コンテナの起動に失敗していないことと、`egress intercept with a trailing dot not registered` が無いことを見る
+1. コンテナを一度止めて起こし、t3 の画面が出る。出なければ、登録が失敗して起動が止まった見込みである。`/action` の記録と Workers Logs を見る。Workers Logs に `egress intercept with a trailing dot not registered` が出ていないかも見る
+
+t3 の画面の端末で流す。
+
+2. `curl -sS -o /dev/null -w '%{http_code}\n' https://<host>/api/runs` — 302、401、403 のどれかなら、Worker の送り直しが Access まで届いている。404、522、本文の `error code: 1042` は送り直しの失敗である
+3. コンテナで呼び手のサービストークンと API トークンを使っている場合は、ふだんの `GET /api/runs` が 200 で返る
+4. `curl -sS https://<host>/api/mcp` と、`https://<host>:8443/api/mcp`、`https://<host>./api/mcp`、`http://<host>/api/mcp` — どれも `action app:` で始まる 403
+5. `curl -sS https://mcp-proxy.anthropic.com/` — `action app:` で始まる 403
+6. `curl -sS --http3-only -o /dev/null -w '%{http_code}\n' https://<host>/api/mcp` — 時間切れなら UDP は出られない。HTTP の番号が返れば出られる
+7. `curl -sS -o /dev/null -w '%{http_code}\n' -H 'Host: <host>' https://<同じアカウントの別のホスト名>/api/mcp` — Cloudflare の 403 なら、SNI と `Host` の違う要求は届かない。401 なら届く
+8. `curl -sS 'https://cloudflare-dns.com/dns-query?name=<host>&type=HTTPS' -H 'accept: application/dns-json'` — 答えに `ech=` があれば、ECH の道が成り立ちうる
+
+コンテナの外で確かめる。
+
+9. 本人の接続（claude.ai のコネクタか、OAuth の Claude Code）の道具の一覧が12個である。7個なら、管理の道具を出す条件（https、公開先のホスト名、HTTP/3 でない）のどれかに当たっている
 
 別のホスト名で自分の `/api/mcp` を中継に登録した場合は、印があるので管理の道具は出ない。run と読むだけの道具は、本人の範囲（全部の repo）でコンテナから届く。この道は、管理の道具を足す前からある。
 
