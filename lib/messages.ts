@@ -710,6 +710,7 @@ const SCRIPT = {
   mcp_item_signed_in: ["{allowed} of {total} tools allowed, signed in {time}", "道具 {total} 個のうち {allowed} 個を許可、{time} にログイン"],
   mcp_add: ["Add", "足す"],
   mcp_connect: ["Connect", "つなぐ"],
+  mcp_token_required: ["Token (required)", "トークン（必須）"],
   mcp_connect_preset: ["Connect {name}", "{name} をつなぐ"],
   mcp_connect_another: ["Connect another {name} account", "別の {name} のアカウントをつなぐ"],
   mcp_client_same: ["Use the one pasted for {name}", "{name} に貼ったものを使う"],

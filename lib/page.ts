@@ -582,6 +582,7 @@ function showEntry() {
     const value = q.get(id) || "";
     if (!shape.test(value)) continue;
     $(id).value = value;
+    if (id === "mcp-url") needMcpToken(true);
     if ($(id).oninput) $(id).oninput();
   }
   $(entry.secret).closest("section").scrollIntoView();
@@ -708,12 +709,21 @@ async function deleteMcp(name, button) {
   closeMcp();
   loadMcp();
 }
+// A URL that came from a link may point anywhere, so it can only be saved with a token. Signing in (OAuth) needs a URL the owner typed here
+let mcpFromLink = false;
+const mcpTokenHint = $("mcp-token").placeholder;
 const mcpAction = () => {
-  const signIn = $("mcp-token").value === "";
+  const signIn = !mcpFromLink && $("mcp-token").value === "";
   $("mcp-add").textContent = t(signIn ? "mcp_connect" : "mcp_add");
 };
+function needMcpToken(on) {
+  mcpFromLink = on;
+  $("mcp-token").required = on;
+  $("mcp-token").placeholder = on ? t("mcp_token_required") : mcpTokenHint;
+  mcpAction();
+}
 $("mcp-token").oninput = mcpAction;
-mcpAction();
+needMcpToken(false);
 async function showConnected() {
   const name = new URLSearchParams(location.hash.slice(1)).get("mcp");
   await loadMcp();
@@ -819,12 +829,12 @@ $("mcp-tools").onsubmit = async (e) => {
 $("mcp-form").onsubmit = async (e) => {
   e.preventDefault();
   const token = $("mcp-token").value;
-  if (!token) { connectMcp($("mcp-name").value, $("mcp-url").value, $("mcp-add")); return; }
+  if (!token) { if (!mcpFromLink) connectMcp($("mcp-name").value, $("mcp-url").value, $("mcp-add")); return; }
   $("mcp-token").value = "";
   mcpAction();
   $("mcp-add").disabled = true;
   $("mcp-state").textContent = t("mcp_adding");
-  if (await act("mcp", json("PUT", { name: $("mcp-name").value, url: $("mcp-url").value, token }), "mcp-error")) { $("mcp-name").value = ""; $("mcp-url").value = ""; closeMcp(); await loadMcp(); }
+  if (await act("mcp", json("PUT", { name: $("mcp-name").value, url: $("mcp-url").value, token }), "mcp-error")) { $("mcp-name").value = ""; $("mcp-url").value = ""; needMcpToken(false); closeMcp(); await loadMcp(); }
   $("mcp-state").textContent = "";
   $("mcp-add").disabled = false;
 };
