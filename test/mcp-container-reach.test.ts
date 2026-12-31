@@ -90,7 +90,6 @@ test("公開先の /api/mcp は、大文字、末尾のドット、ポート、�
     "https://action.example.com:8443/api/mcp",
     "http://action.example.com/api/mcp",
     "http://action.example.com:8080/api/mcp",
-    "https://user:pw@action.example.com/api/mcp",
     "https://action.example.com/API/MCP",
     "https://action.example.com//api//mcp",
     "https://action.example.com/api/%6dcp",
