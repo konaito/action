@@ -26,6 +26,8 @@ const ERRORS = {
   issue_invalid: ["issue must be an integer of 1 or more", "issue は1以上の整数で書いてください"],
   pr_invalid: ["pr must be an integer of 1 or more", "pr は1以上の整数で書いてください"],
   mcp_input_secret: ["input looks like a key, token or password, so it is refused. Save it as a repository environment variable instead", "input が鍵、トークン、パスワードに見えるので断りました。repo の環境変数に保存してください"],
+  mcp_read_failed: ["Could not read this. Try again, or look on the action page", "読み取れませんでした。もう一度試すか、画面で確かめてください"],
+  mcp_tool_failed: ["This did not finish, and it may have changed something. Check the current state before trying again. Details are on the action page", "最後まで終わりませんでした。何かが変わっていることがあります。もう一度試す前に、いまの状態を確かめてください。詳しくは画面にあります"],
   mcp_env_secret: ["This looks like a secret, so it is not accepted here. The owner can enter it on the action page with the enterAt link", "秘密の値に見えるので、ここでは受けません。持ち主が enterAt の URL を開いて画面の欄で入れてください"],
   input_invalid: ["input must be 1 to 256 printable ASCII characters", "input は1〜256字の、印字できる ASCII の文字にしてください"],
   sha_invalid: ["sha must be a full 40-digit commit id", "sha は commit の40桁の id にしてください"],

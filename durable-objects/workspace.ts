@@ -151,6 +151,7 @@ import {
   runFileName,
   startFailure,
   runUrl,
+  MASKED_CHARS,
   taskOutput,
   TASKS_FILE,
   usesClaude,
@@ -238,7 +239,7 @@ type StatusDue = { run: string; tries: number };
 const outputKey = (id: string) => `runOut:${id}`;
 /** ACTION_TASK は1つの環境変数で渡す。Linux は1つの環境変数を128KiB未満に限る（手元の Docker で 131072 バイトの exec が argument list too long で落ちた） */
 const TASK_LAUNCH_BYTES = 120 * 1024;
-export type CreateRunResult = { status: 200 | 202 | 400 | 403 | 404 | 409 | 422 | 429 | 503; run?: Run; error?: Text; retryAfter?: number };
+export type CreateRunResult = { status: 200 | 202 | 400 | 403 | 404 | 409 | 422 | 429 | 503; run?: Run; error?: Text; retryAfter?: number; failedRun?: string };
 
 class WorkspaceObject extends DurableObject<Env> {
   private readonly life = new Lifecycle(this.ctx, this.env, container, {
@@ -932,7 +933,7 @@ class WorkspaceObject extends DurableObject<Env> {
    * 専用の台を起こし、その台で repo を開く。main は起こさない。受け付けるとすぐ返り、進み具合は status の repo に出る。
    * 開いている途中と、開いた台でまだ会話を始めていない間は、同じ repo で何度呼んでも台は増えない
    */
-  openRepo(name: string): Promise<Result> {
+  openRepo(name: string): Promise<Result & { changed?: true }> {
     return this.inRepoTurn(async () => {
       const job = await this.repoJob();
       if (pending(job)) return job.name.toLowerCase() === name.toLowerCase() ? { ok: true } : { ok: false, error: msg("repo_busy", { repo: job.name }) };
@@ -952,7 +953,7 @@ class WorkspaceObject extends DurableObject<Env> {
     if (job?.state !== "ready" || !job.container || job.name !== repo || !(job.container in (await this.fleet.units()))) return null;
     return (await this.unit(job.container).unitUnused().catch(() => false)) ? job.container : null;
   }
-  private async openRepoUnit(name: string, container: string): Promise<Result> {
+  private async openRepoUnit(name: string, container: string): Promise<Result & { changed?: true }> {
     await this.bindUnitRepo(container, name);
     await this.kv.put("repoJob", { name, state: "queued", at: Date.now(), tries: 0, container } satisfies RepoJob);
     let r: Result;
@@ -967,7 +968,7 @@ class WorkspaceObject extends DurableObject<Env> {
     await this.kv.delete("repoJob");
     if (container in (await this.fleet.units())) await this.fleet.stop(container, "user");
     else await this.kv.delete(unitRepoKey(container));
-    return { ok: false, error: await this.repoRefusal(r.error) };
+    return { ok: false, error: await this.repoRefusal(r.error), changed: true };
   }
   /** 起こせなかった理由に、空け方を添える */
   private async repoRefusal(error: Text): Promise<Text> {
@@ -1844,7 +1845,7 @@ class WorkspaceObject extends DurableObject<Env> {
       {
         id, repo: repo.name, issue: 0, title: req.task, source: req.source, model: null, state: "queued", createdAt: now, updatedAt: now, branch: "", base: repo.defaultBranch,
         turns: 0, answered: 0, nudged: 0, retries: 0, tokenId, kind: "task", task: req.task, commit, spec, container: spec.isolated ? isolatedUnitId(id) : containerIdOf(id),
-        ...(input ? { hasInput: true as const } : {}), ...(sha ? { sha } : {}),
+        ...(input ? { hasInput: true as const } : {}), ...(given !== null && given.length < MASKED_CHARS ? { shortInput: true as const } : {}), ...(sha ? { sha } : {}),
       },
       idemKey,
       input,
@@ -1910,7 +1911,7 @@ class WorkspaceObject extends DurableObject<Env> {
       const placed = (await this.getRun(run.id)) ?? run;
       if (placed.state !== "failed" || !placed.error) return { status: 202, run: placed };
       await this.releaseIdempotencyKey(placed);
-      return { status: 429, error: placed.error.message };
+      return { status: 429, error: placed.error.message, failedRun: run.id };
     }
     const s = await this.session();
     if (!s || s.phase === "stopped") {
@@ -1918,7 +1919,7 @@ class WorkspaceObject extends DurableObject<Env> {
       if (!started.ok) {
         await this.endRun(run, "failed", { kind: "stopped", message: started.error });
         await this.releaseIdempotencyKey(run);
-        return { status: 429, error: started.error };
+        return { status: 429, error: started.error, failedRun: run.id };
       }
     } else if (s.phase === "running") await this.kv.setAlarm(Date.now());
     return { status: 202, run };
@@ -2886,14 +2887,14 @@ class WorkspaceObject extends DurableObject<Env> {
   }
 
   /** 1件を開く。止まっていれば起こす。動いていれば t3 の画面の道を返す */
-  async openSession(threadId: string): Promise<{ ok: true; path: string | null; phase: Phase; unit?: true } | { ok: false; error: Text }> {
+  async openSession(threadId: string): Promise<{ ok: true; path: string | null; phase: Phase; unit?: true } | { ok: false; error: Text; changed?: true }> {
     const x = await this.kv.get<HistoryEntry>(`sess:${threadId}`);
     if (!x) return { ok: false, error: msg("session_not_found") };
     const refused = refuseOpen(x);
     if (refused) return { ok: false, error: refused };
     if (x.container && x.container !== MAIN_CONTAINER) {
       const opened = await this.openUnit(x.container);
-      if (!opened.ok) return opened;
+      if (!opened.ok) return typeof opened.error !== "string" && opened.error.code === "container_unreachable" ? { ...opened, changed: true } : opened;
       return { ok: true, path: x.threadPath, phase: (await this.unit(x.container).unitView()).phase, unit: true };
     }
     const s = await this.session();
@@ -2903,14 +2904,14 @@ class WorkspaceObject extends DurableObject<Env> {
       // 起動が、t3 を起こす前に戻す。戻せなかった理由は、一覧のその行に出る
       if (parked) await this.parking.want(parked.id);
       const started = await this.start(false);
-      if (!started.ok) return started;
+      if (!started.ok) return parked ? { ...started, changed: true } : started;
     } else {
       if (s.apiOnly) await this.patch({ apiOnly: false });
       if (parked) {
         try {
           await this.parking.unpark(parked.id);
         } catch (e) {
-          return { ok: false, error: textOf(e) };
+          return { ok: false, error: textOf(e), changed: true };
         }
       }
     }

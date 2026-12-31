@@ -1,6 +1,6 @@
 // MCP の管理の道具を、本物の台帳の Durable Object（偽のストレージ、コンテナ、GitHub）の上で呼ぶ
 import { beforeEach, expect, test } from "bun:test";
-import { api, github, logs, put, reset, run, stored } from "./cluster";
+import { api, clock, github, logs, phaseOf, put, reset, run, stored, until } from "./cluster";
 import { ADMIN, answers, BASE, byToken, call, HOST, makeToken, PERSON, raw, refusal, tools, trace, value, type Who } from "./mcp-world";
 import { KEEP_AUDIT } from "../../lib/mcp-audit";
 import { GATEWAY_HEADER } from "../../lib/mcp-servers";
@@ -120,4 +120,14 @@ test("変えた道具だけを記録し、API トークンの run も残す。�
   put("mcpAudit", Array.from({ length: KEEP_AUDIT }, (_, i) => ({ at: i, tool: "set_repo_env", repo: "octo/app", via: "oauth", client: null })));
   await value("set_repo_env", { repo: "octo/app", name: "REPORT_URL", value: PLAIN });
   expect(stored<unknown[]>("mcpAudit")!.length).toBe(KEEP_AUDIT);
+});
+
+test("受け付けた後で台を起こせず失敗にした run は、変更の記録に残る。POST /api/runs の答えは変えない", async () => {
+  await api.start();
+  await until("main running", () => phaseOf("main") === "running");
+  put("session", { ...stored<object>("session"), startedAt: clock() - 41 * 3_600_000 });
+  expect((await refusal("start_task_run", { repo: "octo/app", task: "plain" })).code).toBe("month_limit");
+  const [id] = stored<string[]>("runIds")!;
+  expect(run(id).state).toBe("failed");
+  expect((await value("list_audit_log", {})).entries).toMatchObject([{ tool: "start_task_run", repo: "octo/app", task: "plain", run: id, failed: true }]);
 });

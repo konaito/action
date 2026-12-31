@@ -1,6 +1,6 @@
 // 履歴の会話、つなぎ、変更の案の道具を、本物の台帳の Durable Object（偽のストレージ、コンテナ、GitHub）の上で呼ぶ
 import { beforeEach, expect, test } from "bun:test";
-import { api, boxOf, clock, node, phaseOf, post, reset, run, stored, until, type Thread } from "./cluster";
+import { api, boxOf, clock, cut, node, phaseOf, post, reset, run, stored, until, type Thread } from "./cluster";
 import { answers, byToken, call, makeToken, refusal, tools, trace, value } from "./mcp-world";
 import type { StoredLink } from "../../lib/links";
 import { quoteConversation } from "../../lib/mcp-tools/history";
@@ -172,4 +172,15 @@ test("変更の案は読むだけで、nonce を返さず、何も決めない",
   expect((await refusal("list_settings_changes", { id: "chg_nothing" })).code).toBe("change_not_found");
   expect(JSON.stringify(answers)).not.toContain(nonce);
   expect(await audit()).toEqual([]);
+});
+
+test("開けなかった会話でも、先に変えた物があれば変更の記録に残る。画面が読む答えは変えない", async () => {
+  const r = await post();
+  await until("the run starts", () => run(r.id).state === "running");
+  const { container: unit, threadId } = run(r.id);
+  await until("the session is listed", () => stored(`sess:${threadId}`) !== undefined);
+  await allDown();
+  cut.add(`container:${unit}.unitStart`);
+  expect((await refusal("open_session", { threadId })).code).toBe("container_unreachable");
+  expect((await value("list_audit_log", {})).entries.map((e: any) => [e.tool, e.name, e.failed])).toEqual([["open_session", threadId, true]]);
 });

@@ -1,6 +1,6 @@
 // GitHub と Claude の鍵の道具を、本物の台帳の Durable Object（偽のストレージ、コンテナ、GitHub）の上で呼ぶ
 import { beforeEach, expect, test } from "bun:test";
-import { api, boxOf, logs, put, reset, stored } from "./cluster";
+import { api, boxOf, cutStarts, logs, put, reset, stored } from "./cluster";
 import { ADMIN, answers, call, HOST, PERSON, refusal, tools, trace, value } from "./mcp-world";
 
 const SECRET = "sk-ant-oat01-" + "MARKS".repeat(8);
@@ -130,4 +130,10 @@ test("repo を開くと専用の台が起きて記録に残る。開いている
   expect((await refusal("open_github_repo", { repo: "octo/other" })).code).toBe("repo_busy");
   expect(await audit()).toEqual([["open_github_repo", "octo/app"]]);
   expect(said()).not.toContain("MARK");
+});
+
+test("台を起こせず repo を開けなかった回も、開いた状態を変えたので変更の記録に残る", async () => {
+  cutStarts(1);
+  expect((await refusal("open_github_repo", { repo: "octo/app" })).code).toBeString();
+  expect((await value("list_audit_log", {})).entries).toMatchObject([{ tool: "open_github_repo", repo: "octo/app", failed: true }]);
 });

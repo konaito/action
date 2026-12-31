@@ -2,10 +2,10 @@
 // コンテナの中で作られる文（プロセス名、コマンドのエラー）は、そのまま返さない
 import { z } from "zod";
 import { LIMIT_KEYS, LIMIT_RANGE, type StopReason } from "../limits";
-import { msg, render, type Lang, type Text } from "../messages";
+import { msg, type Text } from "../messages";
 import type { StatusSource } from "../meta";
 import { isEnvironmentId } from "../routing";
-import { changed, tool, type AdminTool, type Kit } from "./kit";
+import { attempt, changed, errorOf, tool, type AdminTool, type Kit } from "./kit";
 
 type Done = { ok: true } | { ok: false; error: Text };
 type Phase = StatusSource["phase"];
@@ -34,11 +34,6 @@ const RISKY = { readOnlyHint: false, destructiveHint: true, idempotentHint: true
 const environmentId = z.string().max(64).describe("environmentId from list_containers");
 const RANGES = LIMIT_KEYS.map((k) => `${k} ${LIMIT_RANGE[k].min}-${LIMIT_RANGE[k].max}${LIMIT_RANGE[k].integer ? " (integer)" : ""}`).join(", ");
 
-/** 文字列は、コンテナのコマンドの出力とパスを含みうる。code のある文も、引数に文字列があれば同じなので、組み立てずに code だけを返す */
-const fromCode = (e: Text): boolean => typeof e !== "string" && Object.values(e.args ?? {}).every((a) => typeof a === "number" || (typeof a === "object" && fromCode(a)));
-const errorOf = (e: Text | null, lang: Lang) =>
-  e === null ? null : { code: typeof e === "string" ? null : e.code, message: fromCode(e) ? render(e, lang) : "Details are on the action page" };
-
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
 const numbers = <K extends string>(from: unknown, keys: readonly K[]) =>
   Object.fromEntries(keys.map((k) => [k, num((from as Record<string, unknown> | null | undefined)?.[k])])) as Record<K, number | null>;
@@ -59,9 +54,8 @@ export function containerTools(kit: Kit, backend: ContainerBackend): AdminTool[]
   const settingsNow = async () => kit.ok(await backend.settings());
   const change = async (apply: () => ReturnType<ContainerBackend["setLimits"]>) => {
     const before = await backend.settings();
-    const r = await apply();
+    const { r, after } = await attempt({ name: "limits" }, async () => ({ r: await apply(), after: await backend.settings() }));
     if (!r.ok) return kit.failed(r.error);
-    const after = await backend.settings();
     const moved = LIMIT_KEYS.filter((k) => before.values[k] !== after.values[k] || before.saved.includes(k) !== after.saved.includes(k));
     const result = kit.ok({ values: after.values, file: after.file, saved: after.saved, stops: r.stops });
     return moved.length ? changed({ name: moved.join(",") }, result) : result;
@@ -117,8 +111,12 @@ export function containerTools(kit: Kit, backend: ContainerBackend): AdminTool[]
       run: async (a) => {
         const env = a.environmentId;
         if (env !== undefined && !isEnvironmentId(env)) return kit.failed(msg("environment_not_found"));
-        const r = env === undefined ? await backend.start() : await backend.startEnvironment(env);
-        return r.ok ? changed({ name: env ?? "main" }, kit.ok({ accepted: true })) : kit.failed(r.error);
+        const name = env ?? "main";
+        const r = await attempt({ name }, () => (env === undefined ? backend.start() : backend.startEnvironment(env)));
+        if (r.ok) return changed({ name }, kit.ok({ accepted: true }));
+        const refused = kit.failed(r.error);
+        const unsure = typeof r.error !== "string" && r.error.code === "container_unreachable";
+        return unsure ? changed({ name, failed: true }, refused) : refused;
       },
     }),
     tool({
@@ -131,10 +129,13 @@ export function containerTools(kit: Kit, backend: ContainerBackend): AdminTool[]
       run: async () => {
         const queued = async () => (await backend.status()).runs.queued;
         const before = await queued();
-        const r = await backend.stop();
+        const { r, after } = await attempt({ name: "all" }, async () => {
+          const r = await backend.stop();
+          return { r, after: r.ok ? before : await queued() };
+        });
         if (r.ok) return changed({ name: "all" }, kit.ok({ accepted: true }));
         const refused = kit.failed(r.error);
-        return (await queued()) < before ? changed({ name: "queued-runs" }, refused) : refused;
+        return after < before ? changed({ name: "queued-runs" }, refused) : refused;
       },
     }),
     tool({

@@ -2,11 +2,11 @@
 // 返す項目はここで名指しする。鍵とトークンの値、GitHub のアカウント名、DO のログは返さない
 import { z } from "zod";
 import type { RestoreFallback } from "../backup";
-import { render, msg, type Text } from "../messages";
+import { msg, type Text } from "../messages";
 import type { RepoJob } from "../repo-job";
 import { DEFAULT_MODEL, MODEL_CHOICES, modelFor } from "../runs";
 import { looksLikeCredential } from "../secret-values";
-import { changed, tool, type AdminTool, type Kit } from "./kit";
+import { attempt, changed, errorOf, tool, type AdminTool, type Kit } from "./kit";
 
 /** DO の status() のうち、ここで読む項目 */
 type SettingStatus = {
@@ -40,9 +40,9 @@ export function settingTools({ lang, ok, failed }: Kit, backend: SettingBackend)
           claude: s.key && { kind: s.key.kind, savedAt: s.key.savedAt },
           github: s.github.map((t) => ({ owner: t.owner, kind: t.kind, savedAt: t.savedAt, isDefault: t.isDefault })),
           model: models(saved),
-          repo: s.repo && { name: s.repo.name, state: s.repo.state, at: s.repo.at, error: s.repo.error && render(s.repo.error, lang) },
+          repo: s.repo && { name: s.repo.name, state: s.repo.state, at: s.repo.at, error: errorOf(s.repo.error, lang)?.message ?? null },
           backup: s.backup && { at: s.backup.at, size: s.backup.size },
-          restoreFallback: s.restoreFallback && { at: s.restoreFallback.at, from: s.restoreFallback.from, skipped: s.restoreFallback.skipped, error: render(s.restoreFallback.error, lang) },
+          restoreFallback: s.restoreFallback && { at: s.restoreFallback.at, from: s.restoreFallback.from, skipped: s.restoreFallback.skipped, error: errorOf(s.restoreFallback.error, lang)?.message },
         });
       },
     }),
@@ -56,7 +56,7 @@ export function settingTools({ lang, ok, failed }: Kit, backend: SettingBackend)
       run: async (a) => {
         const model = a.model?.trim() || null;
         if (model !== null && looksLikeCredential(model)) return failed(msg("model_invalid"));
-        const r = await backend.setDefaultModel(model);
+        const r = await attempt({ name: "defaultModel" }, () => backend.setDefaultModel(model));
         if (!r.ok) return failed(r.error);
         return changed({ name: "defaultModel" }, ok({ model: models(model) }));
       },

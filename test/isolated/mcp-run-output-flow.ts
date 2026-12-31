@@ -3,6 +3,7 @@ import { beforeEach, expect, test } from "bun:test";
 import { api, boxOf, endTask, github, logs, MIN, reset, run, until, type Task } from "./cluster";
 import { answers, byToken, call, makeToken, refusal, tools, value } from "./mcp-world";
 import { lastBytes, OUTPUT_MAX_BYTES } from "../../lib/mcp-tools/run-output";
+import { publicRun } from "../../lib/runs";
 
 const VALUE = "MARK-env-value-0123456789";
 const INPUT = "MARK-input-42";
@@ -78,4 +79,25 @@ test("task でない run と、無い run は断る。API トークンの接続�
   const r = await call("get_run_output", { id }, token);
   expect(r.error?.message ?? r.result?.content?.[0]?.text).toContain("not found");
   expect(JSON.stringify(r)).not.toContain("printed");
+});
+
+test("4文字より短い input を渡した run は、伏せていないことを答えに書く。GET の run は変わらない", async () => {
+  const id = (await value("start_task_run", { repo: "octo/app", task: "report", input: "142" })).run.id as string;
+  await until("the command starts", () => run(id).state === "running" && taskOf(id) !== undefined);
+  endTask(taskOf(id)!, { exitCode: 0, tail: "PR 142" });
+  await until("the run ends", () => run(id).state === "done", 30 * MIN);
+  const r = await value("get_run_output", { id });
+  expect([r.output, r.shortInput]).toEqual(["<run-output>\nPR 142\n</run-output>", true]);
+  expect(r.note).toContain("shorter than 4 characters");
+  expect(JSON.stringify(publicRun(run(id), null, "en"))).not.toContain("shortInput");
+  const long = await finished("x");
+  expect(await value("get_run_output", { id: long })).not.toHaveProperty("shortInput");
+});
+
+test("出力の webhook のトークンは、末尾を切る前に伏せる", async () => {
+  const id = await finished(`post https://action.example.com/api/hooks/thread-1/${"Z".repeat(24)} end`);
+  for (const maxBytes of [OUTPUT_MAX_BYTES, 30]) {
+    const { output } = await value("get_run_output", { id, maxBytes });
+    expect(output).not.toContain("ZZZZ");
+  }
 });

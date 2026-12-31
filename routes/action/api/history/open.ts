@@ -9,5 +9,6 @@ export const POST = defineHandler(async (c) => {
   const id = typeof body?.threadId === "string" ? body.threadId : "";
   if (!/^[A-Za-z0-9:._-]{1,200}$/.test(id)) return c.json(errorBody(msg("thread_id_invalid"), lang), 400);
   const r = await workspace().openSession(id);
+  if (!r.ok) delete r.changed;
   return r.ok ? c.json(r, 200) : c.json({ ...r, ...errorBody(r.error, lang) }, 409);
 });
