@@ -4,6 +4,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import type { AuditChange, AuditEntry } from "../mcp-audit";
 import { msg, type Text } from "../messages";
+import { redact } from "../redact";
 import { hideValues } from "../transcript";
 import { auditTools, type AuditBackend } from "./audit";
 import { connectionTools, type ConnectionBackend } from "./connections";
@@ -11,6 +12,7 @@ import { containerTools, type ContainerBackend } from "./containers";
 import { historyTools, type HistoryBackend } from "./history";
 import { keyTools, type KeyBackend } from "./keys";
 import { Unfinished, type AdminTool, type Kit, type ToolResult } from "./kit";
+import { NAME_FIELDS, redactName } from "./names";
 import { repoEnvTools, type RepoEnvBackend } from "./repo-env";
 import { runOutputTools, type RunOutputBackend } from "./run-output";
 import { settingTools, type SettingBackend } from "./settings";
@@ -26,11 +28,13 @@ export type AdminBackend = TaskRunBackend &
   HistoryBackend &
   AuditBackend & { recordAudit(entry: Omit<AuditEntry, "at">): Promise<void> };
 
+const shown = (v: unknown) => hideValues(v, (key) => (NAME_FIELDS.has(key) ? redactName : redact));
+
 /** 答えに出る文字列は、成功も失敗も、ここで全部伏せ字を通す */
 const guarded = (kit: Kit): Kit => ({
   ...kit,
-  ok: (value) => kit.ok(hideValues(value) as object),
-  failed: (error, extra) => kit.failed(hideValues(error) as Text, extra && (hideValues(extra) as object)),
+  ok: (value) => kit.ok(shown(value) as object),
+  failed: (error, extra) => kit.failed(shown(error) as Text, extra && (shown(extra) as object)),
 });
 
 export const adminTools = (plain: Kit, backend: AdminBackend): AdminTool[] => {

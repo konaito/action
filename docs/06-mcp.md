@@ -177,7 +177,10 @@ PR への続き（`pr`、`text`）は受けない。任意の文を full-access 
 管理の道具の答えは、成功も失敗も、`lib/mcp-tools/index.ts` で全部の文字列を `hideValues`（`lib/transcript.ts`）に通す。会話の写しと同じ伏せ字で、`sk-ant-`、`github_pat_`、`gh?_` で始まる形と、webhook の URL のトークンを置き換える。道具の名前、ブランチ名、つなぎの理由のように、外の人やコンテナが決めた文が答えに入るためである。道具ごとに掛け忘れないように、1か所に置いた。
 
 - ほかの形の秘密と、repo の環境変数の値は残りうる
-- `gh?_` の形は、前が英字でないか、後ろに英数字が36字以上続くときに置き換える。`flight_tracker` のような名前は置き換えない。`ghs_app` のように名前の頭がこの形だと置き換わる
+- token の形は、前に何があっても、途中で切れていても置き換える。`ghs_<app id>_<JWT>` の形は、`.` より後ろも含めて全体を置き換える。この形の判定は `lib/redact.ts` にあり、画面、ログ、run の出力の保存と同じである
+- そのため、`flight_tracker` や `weighs_app` のような名前も、自由な文（つなぎの理由、会話の文、run の出力、エラーの文）では `flight_…` のように置き換わる
+- 名前の項目（`name`、`repo`、`owner`、`branch`、`base`、`task`、`tool`、`server`、`allow`、`newlyAllowed`、`newlyAllowedWrites`、`newlyDisallowed`、`enterAt`、`openAt`）は、読んだ値を次の呼び出しに渡せるように、英字の後ろの `gh?_` に小文字と `_` と `-` だけが35字まで続く形を名前とみなして残す（`lib/mcp-tools/names.ts`）。この形で切れた token は、名前の項目には残りうる
+- 名前の項目でも、頭か英字でない字の直後が `gh?_` の名前（`ghs_app`）と、後ろに大文字か数字がある名前（`weighs_app2`）は置き換わる
 - 置き換わった道具の名前は `set_mcp_server` に渡せないので、画面で操作する
 - 呼んだ先が例外を投げたときは、例外の文を答えにもログにも出さない。読み取りの途中は `mcp_read_failed`、何かを変える途中の呼び出しは `mcp_tool_failed` を返し、ログには道具の名前とエラーの型の名前だけを書く
 - コンテナのコマンドの出力を含みうるエラーの文（`get_setup_state` の `repo.error` と `restoreFallback.error` も）は、「詳しくは画面」に置き換える

@@ -154,6 +154,23 @@ test("名前に続けて書いた本物の長さのトークンは伏せる", as
   expect(r.result.structuredContent.links[0].reason).toBe("xghp_… token_ghs_… (ghp_…)");
 });
 
+test("名前の項目でも、英字の直後の token は伏せる。小文字だけの短い続きは名前とみなす", async () => {
+  const jwt = `ghs_1234567_${["eyJ" + "h".repeat(20), "eyJ" + "p".repeat(40), "S".repeat(43)].join(".")}`;
+  const hidden = [`\x1b[32m${jwt}`, `x${jwt}`, "mghp_Ab12", `mghp_${"a".repeat(36)}`, "weighs_app.mghp_Ab12"];
+  const kept = ["weighs_app", "octo_flight_tracker", "highlight_text-v"];
+  const { backend } = world({ listMcp: async () => ({ servers: [{ ...server(true), tools: [...hidden, ...kept].map((name) => ({ name, readOnly: true, allowed: false })) }], calls: [] }) });
+  const r = await call(backend, "get_mcp_server", { name: "notion" });
+  const shown = r.result.structuredContent.tools.map((t: { name: string }) => t.name);
+  expect(shown.slice(hidden.length)).toEqual(kept);
+  expect(shown.slice(0, hidden.length).filter((s: string) => /1234567|eyJ|Ab12|a{36}/.test(s))).toEqual([]);
+});
+
+test("自由な文の項目は、名前の形でも伏せる", async () => {
+  const { backend } = world({ linkList: async () => [{ ...linkRow, repo: "octo/flight_tracker", reason: "mghp_abc" }] });
+  const r = await call(backend, "list_conversation_links", {});
+  expect(r.result.structuredContent.links[0]).toMatchObject({ repo: "octo/flight_tracker", reason: "mghp_…" });
+});
+
 test("open_session が失敗を返した回は、先に変えた物があるときだけ記録する", async () => {
   for (const [changed, recorded] of [[true, 1], [undefined, 0]] as const) {
     const { backend, audit } = world({ openSession: async () => ({ ok: false, error: "no", ...(changed ? { changed } : {}) }) });
