@@ -32,7 +32,7 @@ curl -X POST https://<host>/api/runs \
 | 401 | API トークンが無い、形が違う |
 | 403 | API トークンが消された、知らない。run の repo がトークンの許す repo の外にある。「文を受ける」を選んでいないトークンで `text` を送った。Access を通らなければ Access が 403 を返す |
 | 404 | issue か PR が無い、トークンで読めない。PR を出したセッションが見つからない |
-| 409 | 閉じた issue、アーカイブされた repo、同じ issue の run が動いている（動いている run を一緒に返す）。text を省いたのに、PR に直すことが無い |
+| 409 | 閉じた issue、アーカイブされた repo、同じ issue の run が動いている（動いている run を一緒に返す）。text を省いたのに、PR に直すことが無い。続きを頼んだ会話の退避を消した後（`run_backup_removed`、docs/10 の「退避を消す」） |
 | 422 | issue に PR の番号を送った、fork の PR、その owner の GitHub のトークンが無い |
 | 429 | 月の時間の上限、Claude の利用上限で待っている、順番待ちが20件。利用上限のときだけ `Retry-After` が付く |
 | 503 | 設定の `disabled`、コンテナを止めている途中 |

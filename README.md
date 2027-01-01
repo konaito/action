@@ -347,6 +347,7 @@ Claude Code saves these values in its settings file. The API token alone is not 
 | `limits.containers` | `2` | How many containers may run at once. The minimum is 2: one is for the page, and API runs and sessions started from a chat without a project get containers of their own. `bun run setup` refuses 1, so remove the line or set 2 or more. Not changeable from the page |
 | `agy.tasks` | none | Scheduled tasks that may use agy with your sign-in, as a list of `"owner/repo:task"` ([docs/09](docs/09-codex-agy.md), in Japanese) |
 | `instanceType` | `standard-1` | [Container size](https://developers.cloudflare.com/containers/pricing/) |
+| `runBackupDays` | `14` | Days to keep the backup of an API run's container after it was last used (a whole number, 1 or more). After that it is deleted and the session cannot be continued. If it has a pull request, start again with `"new": true` |
 | `disabled` | `false` | `true` refuses to start and stops a running container |
 | `names.bucket`, `names.container`, `names.sandboxClass` | from `name` | Only to match resources that already have other names. Do not change them after installing. `bun run setup` writes `names.sandboxClass` when it is missing, so the class keeps its name when a later version changes the default |
 
@@ -385,7 +386,7 @@ Assumptions: `standard-1` (1/2 vCPU, 4 GiB, 8 GB), the CPU fully busy the whole 
 
 - A running hour is at most $0.074: memory $0.036, CPU up to $0.036, disk $0.002. CPU is billed only for what is used, so real use costs less. A stopped container costs nothing
 - Workers Paid includes 25 GiB-hours of memory, 375 vCPU-minutes and 200 GB-hours of disk each month. If other apps in your account use them up, expect up to $0.074 for every hour
-- Backups keep the three newest copies. Ours were about 10 MB each. R2 includes 10 GB a month
+- Backups keep the three newest copies. Ours were about 10 MB each. R2 includes 10 GB a month. Backups of API run containers are deleted `runBackupDays` days after their last use ([docs/10-containers.md](docs/10-containers.md), "退避を消す", in Japanese)
 - Worker requests and Durable Object time stay within the included amounts for one person. Over 11 days in December 2026, our installation used about 16,000 Worker requests, 46,000 Durable Object requests and at least 21,500 GB-s of Durable Object time. A month includes 10 million, 1 million and 400,000 GB-s. We counted these from Cloudflare's invocation records. They are not billed amounts
 - The Durable Objects stay in memory, and keep counting time, while a container runs and for about 15 minutes after it stops. Void's `sandbox.run()` does not dispose the result of a command
 - Claude usage is billed separately by Anthropic

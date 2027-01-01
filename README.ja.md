@@ -347,6 +347,7 @@ claude mcp add --transport http action https://<自分のホスト>/api/mcp \
 | `limits.containers` | `2` | 同時に動かすコンテナの数。最小は2です。1台は画面で使い、APIのrunと、プロジェクトの無い会話から始めたセッションは、専用のコンテナで動きます。1と書いてあると`bun run setup`が断るので、行を消すか2以上にしてください。画面からは変えません |
 | `agy.tasks` | なし | agyを自分のログインで使ってよい定時のtask。`"owner/repo:task"`の並びです（[docs/09](docs/09-codex-agy.md#定時のrunでagyを使う)） |
 | `instanceType` | `standard-1` | [コンテナの大きさ](https://developers.cloudflare.com/containers/pricing/) |
+| `runBackupDays` | `14` | APIのrunのコンテナの退避を、最後に使ってから残す日数（1以上の整数）。過ぎると消え、その会話の続きはできません。PRがあれば`"new": true`で始め直せます |
 | `disabled` | `false` | `true`にすると起動を断り、動いているコンテナも止めます |
 | `names.bucket`、`names.container`、`names.sandboxClass` | `name`から決まる | すでに別の名前で作ったものに合わせるときだけ使います。導入した後は変えないでください。`names.sandboxClass`が無いときは、`bun run setup`が書き足します。後の版で既定が変わっても、クラスの名前が変わらないようにするためです |
 
@@ -385,7 +386,7 @@ claude mcp add --transport http action https://<自分のホスト>/api/mcp \
 
 - 動いている1時間あたりの上限は0.074ドルです。内訳は、メモリ0.036ドル、CPU最大0.036ドル、ディスク0.002ドルです。CPUは使った分だけ課金されるので、実際はこれより安くなります。止まっている間はかかりません
 - Workers Paidには、毎月25GiB時のメモリ、375 vCPU分、200GB時のディスクが含まれます。同じアカウントのほかのアプリが使い切っていると、1時間ごとに最大0.074ドルかかります
-- 退避は新しい3つを残します。手元の例では1つ約10MBでした。R2には月10GBの無料枠があります
+- 退避は新しい3つを残します。手元の例では1つ約10MBでした。R2には月10GBの無料枠があります。APIのrunのコンテナの退避は、最後に使ってから`runBackupDays`日で消します（[docs/10-containers.md](docs/10-containers.md)の「退避を消す」）
 - Workerの要求とDurable Objectの時間は、1人で使うなら含まれる分に収まります。手元の導入では、2026年12月の11日間で、Workerの要求が約16,000件、Durable Objectの要求が約46,000件、Durable Objectの時間が少なくとも約21,500GB-sでした。1か月に含まれる分は、順に1,000万件、100万件、400,000GB-sです。Cloudflareの呼び出しの記録から数えた値で、請求の値ではありません
 - Durable Objectは、コンテナが動いている間と、止めた後の約15分、メモリに残って時間を数えます。Voidの`sandbox.run()`が、コマンドの戻り値を放さないためです
 - Claudeの利用料は、Anthropicから別に請求されます

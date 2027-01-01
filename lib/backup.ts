@@ -16,6 +16,8 @@ export type RestoreTiming = { size: number; sendMs: number; checkMs: number; unp
 
 const KEEP_BACKUPS = 3;
 export const backupPrefix = (id: string) => `workspaces/${id}/`;
+/** 控えから外したが、R2 から消し終えていない退避の名前 */
+const REMOVING = "removingBackups";
 const MAIN: typeof MAIN_CONTAINER = "main";
 const ownBackup = (id: string, object: string) => object.startsWith(backupPrefix(id)) || (id === MAIN && !object.startsWith("workspaces/"));
 
@@ -65,6 +67,23 @@ export class Backups {
       return b.at;
     }
     throw new AppError(msg("backup_restore_failed", { count: errors.length, reason: errors[0] }));
+  }
+
+  /**
+   * 最後の保存と lastStart がどちらも before より前なら、この台の退避を消す。新しければ何もせず、最後に使った時刻を返す。
+   * R2 より先に控えを外す。逆の順だと、途中で切れた台は控えだけが残り、backups_broken で起きなくなる。
+   * 消せずに投げたら、次の呼び出しが残った名前から続ける
+   */
+  async remove(before: number, lastStart: number): Promise<{ removed: true; objects: number } | { removed: false; lastUsed: number }> {
+    const list = (await this.kv.get<Backup[]>("backups")) ?? [];
+    const lastUsed = Math.max(lastStart, ...list.map((b) => b.at));
+    if (list.length && lastUsed >= before) return { removed: false, lastUsed };
+    const objects = [...((await this.kv.get<string[]>(REMOVING)) ?? []), ...list.map((b) => b.object).filter((o) => ownBackup(this.id, o))];
+    if (list.length) await this.kv.put({ [REMOVING]: objects, backups: [] });
+    const bucket = createStorage(this.env.STORAGE);
+    for (const object of objects) await bucket.delete(object);
+    await this.kv.delete(REMOVING);
+    return { removed: true, objects: objects.length };
   }
 
   async saveTo(live: boolean) {

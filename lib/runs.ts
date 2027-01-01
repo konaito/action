@@ -99,6 +99,7 @@ const MAIN = "main";
 export const placeOf = (r: Pick<Run, "container">) => r.container ?? MAIN;
 /** 会話の台の id。会話を始めた run の id から作る。台の id に _ は使えない（lib/fleet.ts の isUnitId） */
 export const containerIdOf = (run: string) => `run-${run.replace(/^r_/, "")}`;
+export const isRunUnit = (id: string | null | undefined): id is string => id?.startsWith("run-") === true;
 
 export const STATES = ["queued", "starting", "running", "done", "failed", "cancelled"] as const satisfies readonly RunState[];
 export const ACTIVE: RunState[] = ["queued", "starting", "running"];

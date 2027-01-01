@@ -161,6 +161,12 @@ export class Lifecycle {
   session() {
     return this.kv.get<Session>("session");
   }
+  /** 止まっている台の退避だけを消す。動いている間は、最後に使った時刻を今にして返す */
+  async removeBackups(before: number) {
+    const s = await this.session();
+    if (s && s.phase !== "stopped") return { removed: false as const, lastUsed: Date.now() };
+    return this.backups.remove(before, s?.startedAt ?? 0);
+  }
   async patch(p: Partial<Session>) {
     const s = await this.session();
     if (s) await this.kv.put("session", { ...s, ...p });
