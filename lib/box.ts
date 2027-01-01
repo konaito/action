@@ -61,6 +61,8 @@ export type UnitApi = {
   unitSuspect(): Promise<void>;
   unitOpen(): Promise<void>;
   unitView(): Promise<UnitView>;
+  /** 止まっている台の、before より前から使われていない退避を消す（lib/retention.ts） */
+  unitRemoveBackups(before: number): Promise<Removed>;
   /** 起こす対象の会話か、開く repo があると知らせる。台は次の alarm で台帳に聞く（#63、#97） */
   unitLinkReady(): Promise<void>;
   /** 動いていて、会話がまだ1つも無いか（#97） */
@@ -68,6 +70,7 @@ export type UnitApi = {
   /** 対象の会話の最初の文と、戻しても残るもの。台が動いていなければ null */
   unitThreadView(threadId: string, base: string | null, branch: string): Promise<UnitThreadView | null>;
 };
+export type Removed = Awaited<ReturnType<Lifecycle["removeBackups"]>>;
 export type UnitView = { phase: Session["phase"]; error: Text | null };
 
 /** 名前（ctx.id.name）は alarm の中で読めないことがある。名前は、読めたときに食い違いを断るのにだけ使い、役は container のキーで決める */
@@ -457,6 +460,10 @@ export class UnitHost {
   }
   async open(): Promise<void> {
     await (await this.unit())?.open();
+  }
+  /** 一度も起きていない台には控えが無い */
+  async removeBackups(before: number): Promise<Removed> {
+    return (await this.unit())?.life.removeBackups(before) ?? { removed: true, objects: 0 };
   }
   async linkReady(): Promise<void> {
     await (await this.unit())?.linkReady();

@@ -4,6 +4,7 @@ import type { T3Providers } from "../lib/t3-settings";
 import { agyAllowed, agyRepos, agyUnitId, isAgyUnit } from "../lib/agy";
 import { DurableObject } from "cloudflare:workers";
 import { defineDurableObject } from "void/durable";
+import { createStorage } from "void/storage";
 import type { Backup, RestoreFallback } from "../lib/backup";
 import { Box, LEDGER_KEYS, UnitHost, type Payload, type Pushed, type UnitApi, type UnitStart } from "../lib/box";
 import { CLAUDE_PURPOSE, type ClaudeAuth, type ClaudeKind, type StoredKey } from "../lib/claude-auth";
@@ -123,7 +124,7 @@ import {
 import { McpRegistry } from "../lib/mcp-registry";
 import { addAudit, readAudit, type AuditEntry } from "../lib/mcp-audit";
 import type { McpCall } from "../lib/mcp-servers";
-import { AppError, msg, textOf, type Code, type Text } from "../lib/messages";
+import { AppError, msg, textOf, type Code, type Msg, type Text } from "../lib/messages";
 import { markParked, parkedFor, Parking, rootOfRepo } from "../lib/parked";
 import { message } from "../lib/redact";
 import { pending, repoJobSeen, worn, type RepoDone, type RepoJob, type RepoWork } from "../lib/repo-job";
@@ -134,6 +135,7 @@ import {
   branchOf,
   buildPrompt,
   containerIdOf,
+  isRunUnit,
   statusOf,
   type CommitStatus,
   failureComment,
@@ -185,6 +187,7 @@ import {
   type RepoEnv,
 } from "../lib/repo-env";
 import { Changes, type ChangeView, type Proposal } from "../lib/settings-change";
+import { oldRunUnits, REMOVE_EVERY_MS, REMOVE_PER_SWEEP, retentionMs } from "../lib/retention";
 import { isSettingsUnit, SETTINGS_UNIT, SettingsDesk, settingsPayload } from "../lib/settings-chat";
 import { PERSON, PERSON_SCOPE, refuseRun, refuseSession, refuseText, repoAllowed, scopeOf, type TokenScope } from "../lib/token-scope";
 import { unitContainer } from "../lib/units";
@@ -206,6 +209,11 @@ type IsolatedUnit = { repo: string; claude: boolean };
 const isolatedKey = (id: string) => `isoUnit:${id}`;
 const ISOLATED_MCP_CLOSED = "action app: external MCP servers are closed while an isolated task is running in this container.";
 const unitRepoKey = (id: string) => `unitRepo:${id}`;
+/**
+ * run の台の退避を消す進み具合。removing と removed の台は起こさない。kept は、台が使われて間もないと答えたもので、until まで聞き直さない
+ */
+type RunBackup = { state: "removing" | "removed" } | { state: "kept"; until: number };
+const runBackupKey = (id: string) => `runBackup:${id}`;
 /** main が止まっている間に、run の台と順番待ちを見る間隔。待つのは QUEUE_MS まで、動くのは1件の上限に OVERDUE_MS を足した時間までなので、止まらない alarm にはならない */
 const WATCH_MS = 5 * 60_000;
 const QUEUE_MS = 24 * 3_600_000;
@@ -314,6 +322,7 @@ class WorkspaceObject extends DurableObject<Env> {
     note: (event, data) => this.note(event, data),
     stopped: (id, reason) => this.unitStopped(id, reason),
     waitUntil: (p) => this.ctx.waitUntil(p),
+    refuse: (id) => this.removedRunBackup(id),
   });
 
   private mainUnit(): Unit {
@@ -323,6 +332,7 @@ class WorkspaceObject extends DurableObject<Env> {
       used: async (now) => usedBy({ now, usage: await this.kv.get<Usage>("usage"), main: undefined, units: await this.fleet.units() }),
       beat: async () => {
         this.ctx.waitUntil(this.watchUnits());
+        this.ctx.waitUntil(this.removeOldRunBackups());
         return null;
       },
       ready: async (_s, environment) => {
@@ -398,6 +408,7 @@ class WorkspaceObject extends DurableObject<Env> {
     await this.ledgerOnly();
     await this.fleet.closed(id, session, ranMs, reason);
     this.ctx.waitUntil(this.startEntryAfter(id).then(() => this.dispatchRuns()));
+    this.ctx.waitUntil(this.removeOldRunBackups());
     if (await this.kv.get<StatusDue[]>("statusDue")) this.ctx.waitUntil(this.writeStatuses());
   }
   async unitNote(id: string, event: string, data: Record<string, unknown> = {}) {
@@ -446,6 +457,9 @@ class WorkspaceObject extends DurableObject<Env> {
 
   unitStart(a: UnitStart) {
     return this.host.start(a);
+  }
+  unitRemoveBackups(before: number) {
+    return this.host.removeBackups(before);
   }
   unitStop(reason: StopReason) {
     return this.host.stop(reason);
@@ -1943,10 +1957,17 @@ class WorkspaceObject extends DurableObject<Env> {
     if (isAgyUnit(run.container) !== (run.spec?.agy === true)) throw new Error("only an agy task goes to an agy container");
     if (run.container === containerIdOf(run.id) || isAgyUnit(run.container)) await this.bindUnitRepo(run.container!, run.repo);
     if (input) await this.kv.put(inputKey(run.id), input);
-    await this.putRun(run);
+    // 退避を消すと決める順番（claimRemoval）と同じ順番で並べる。消す台に run が並ばないようにするため
+    const removed = await this.fleet.serial(async () => {
+      const error = await this.removedRunBackup(run.container);
+      if (error) return error;
+      await this.putRun(run);
+      if (idemKey) await this.kv.put(idemKey, run.id);
+      await this.kv.put("runActive", [...((await this.kv.get<string[]>("runActive")) ?? []), run.id]);
+      return null;
+    });
+    if (removed) return { status: 409, error: removed };
     await this.statusDue(run);
-    if (idemKey) await this.kv.put(idemKey, run.id);
-    await this.kv.put("runActive", [...((await this.kv.get<string[]>("runActive")) ?? []), run.id]);
     const ids = [run.id, ...((await this.kv.get<string[]>("runIds")) ?? [])];
     await this.kv.put("runIds", ids.slice(0, KEEP_RUNS));
     for (const old of ids.slice(KEEP_RUNS)) await this.forgetRun(old);
@@ -2018,10 +2039,15 @@ class WorkspaceObject extends DurableObject<Env> {
     if (twice) return twice;
     const runs = await this.listRuns({ limit: KEEP_RUNS });
     // 履歴の行は台が送る。設定の台の行から run の置き場を決めると、run が設定の道具に届く（docs/11）
-    const threadId = findByPr(runs, (await this.sessionList()).filter((x) => !isSettingsUnit(x.container)), req.repo, req.pr, pull.head);
+    let threadId = findByPr(runs, (await this.sessionList()).filter((x) => !isSettingsUnit(x.container)), req.repo, req.pr, pull.head);
     if (!threadId && !req.new) return { status: 404, error: msg("pr_session_not_found", { repo: req.repo, pr: req.pr }) };
     const now = Date.now();
     const id = newRunId(now);
+    const removed = threadId ? await this.removedRunBackup(await this.placeOfThread(threadId, runs)) : null;
+    if (removed) {
+      if (!req.new) return { status: 409, error: removed };
+      threadId = null;
+    }
     const parent = threadId ? runs.find((r) => r.threadId === threadId) : undefined;
     const container = threadId ? await this.placeOfThread(threadId, runs) : containerIdOf(id);
     const blocked = !container ? await this.refuseNewRun(true) : null;
@@ -2369,6 +2395,59 @@ class WorkspaceObject extends DurableObject<Env> {
     if (!(await this.watching())) return;
     const at = await this.kv.getAlarm();
     if (at === null || at > Date.now() + WATCH_MS) await this.kv.setAlarm(Date.now() + WATCH_MS);
+  }
+
+  // ---- 使わなくなった run の台の退避を消す（lib/retention.ts、docs/10-containers.md の「退避を消す」）
+  //
+  // 呼ぶのは台が止まったときと main の見回りで、alarm は足さない
+
+  private async removedRunBackup(id: string | undefined): Promise<Msg | null> {
+    if (!isRunUnit(id)) return null;
+    const mark = await this.kv.get<RunBackup>(runBackupKey(id));
+    return mark && mark.state !== "kept" ? msg("run_backup_removed") : null;
+  }
+
+  private removing: Promise<void> | null = null;
+  private removeOldRunBackups(): Promise<void> {
+    return (this.removing ??= this.removeSome()
+      .catch((e) => this.note("run-backup-sweep-failed", { error: message(e) }))
+      .finally(() => (this.removing = null)));
+  }
+  private async removeSome() {
+    const now = Date.now();
+    if (now - ((await this.kv.get<number>("runBackupSweptAt")) ?? 0) < REMOVE_EVERY_MS) return;
+    await this.kv.put("runBackupSweptAt", now);
+    const keep = retentionMs(this.env);
+    const done = { containers: 0, objects: 0, failed: 0, error: "" };
+    let asked = 0;
+    for (const id of await oldRunUnits(createStorage(this.env.STORAGE), now - keep)) {
+      if (asked >= REMOVE_PER_SWEEP) break;
+      if (!(await this.claimRemoval(id, now))) continue;
+      asked++;
+      try {
+        const r = await this.unit(id).unitRemoveBackups(now - keep);
+        await this.kv.put(runBackupKey(id), (r.removed ? { state: "removed" } : { state: "kept", until: r.lastUsed + keep }) satisfies RunBackup);
+        if (r.removed) {
+          done.containers++;
+          done.objects += r.objects;
+        }
+      } catch (e) {
+        done.failed++;
+        done.error = message(e);
+      }
+    }
+    // 台帳の記録は60件までなので、1回の分を1件にまとめる
+    if (done.containers || done.failed) await this.note("run-backups-removed", done);
+  }
+  /** 台が動いておらず、run も待っていなければ、起こせない印を付ける。台の起動と run の受け付けは、同じ順番の中でこの印を見る */
+  private claimRemoval(id: string, now: number): Promise<boolean> {
+    return this.fleet.serial(async () => {
+      const mark = await this.kv.get<RunBackup>(runBackupKey(id));
+      if (mark?.state === "removed" || (mark?.state === "kept" && mark.until > now)) return false;
+      if (id in (await this.fleet.units()) || (await this.activeRuns()).some((r) => r.container === id)) return false;
+      await this.kv.put(runBackupKey(id), { state: "removing" } satisfies RunBackup);
+      return true;
+    });
   }
 
   private async mcpToken(): Promise<string> {

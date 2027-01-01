@@ -187,6 +187,7 @@ function unitApi(id: string): UnitApi {
     unitWake: async () => h().wake(),
     unitStopThread: async (t) => h().stopThread(t),
     unitCleanTask: async (r) => h().cleanTask(r),
+    unitRemoveBackups: async (b) => h().removeBackups(b),
     unitAccess: async () => h().access(),
     unitSuspect: async () => h().suspect(),
     unitOpen: async () => h().open(),

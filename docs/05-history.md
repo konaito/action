@@ -141,6 +141,8 @@ curl -X POST https://<host>/api/runs/r_…/messages -H … -d '{"text":"README �
 
 見つからなければ 404 で、「PR のブランチから新しく始めるときは `"new": true` を付けてください」と返す。`new` を付けると、ブランチ `action/pr-<番号>-<id の末尾6文字>` を `origin/<PR のブランチ>` から切ってスレッドを起こし、開いた PR なら `git push origin HEAD:<PR のブランチ>` で同じ PR を更新するよう頼む。
 
+見つかったスレッドの台の退避を消した後は（docs/10 の「退避を消す」）、409 `run_backup_removed` を返す。`new` を付けると、セッションが無いときと同じに新しく始める。
+
 ### text を省いたとき
 
 その PR の次のものを GitHub から読み、印の中に入れて頼む。レビューとコメントは、`authorAssociation` が OWNER、MEMBER、COLLABORATOR の人（持ち主、組織のメンバー、協力者）のものだけを入れる。bot のレビュー（Copilot など）は CONTRIBUTOR か NONE なので入らない。

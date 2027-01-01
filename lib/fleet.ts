@@ -91,6 +91,8 @@ export type FleetDeps = {
   main(): Promise<Session | undefined>;
   max: number;
   unit(id: string): UnitApi;
+  /** 起こしてはいけない台なら理由を返す。枠を取るのと同じ順番の中で聞く */
+  refuse?(id: string): Promise<Msg | null>;
   note(event: string, data: Record<string, unknown>): Promise<void>;
   /** 台の起動が1つ終わった。枠を外す前に呼ぶので、この中では同じ台が起き直さない */
   stopped(id: string, reason: StopReason): Promise<void>;
@@ -134,6 +136,8 @@ export class Fleet {
     if (!isUnitId(id)) return { ok: false, error: msg("container_id_invalid") };
     await this.check(await this.units(), Date.now());
     const r = await this.serial(async () => {
+      const refused = await this.d.refuse?.(id);
+      if (refused) return { ok: false as const, error: refused };
       const a = await this.admission(id);
       if (!a.ok || a.running) return a;
       const start: UnitStart = { id, session: crypto.randomUUID(), apiOnly, limits: a.limits, used: usedBy({ ...a, except: id }) };

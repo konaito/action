@@ -3,6 +3,7 @@
 import type { defineConfig } from "void/config";
 import { AGY_TASK } from "./agy";
 import { MIN_CONTAINERS } from "./limits";
+import { RUN_BACKUP_DAYS } from "./retention";
 
 export type Settings = {
   /** Worker の名前。R2 とコンテナの名前の元にもなる。導入した後に変えると、別の導入になる */
@@ -18,6 +19,8 @@ export type Settings = {
   access?: { teamDomain: string; aud: string; runsAud?: string; mcpAud?: string };
   limits?: { monthlyHours?: number; sessionHours?: number; idleMinutes?: number; parallelRuns?: number; runMinutes?: number; containers?: number };
   instanceType?: string;
+  /** run の台の退避を、最後に使ってから何日残すか（docs/10） */
+  runBackupDays?: number;
   /** true にして出すと、起動を断り、動いているコンテナも止める */
   disabled?: boolean;
   /** 定時の run で agy を本人のログインで使ってよい task。"owner/repo:task" の並び（docs/09） */
@@ -26,7 +29,7 @@ export type Settings = {
   names?: { bucket?: string; container?: string; sandboxClass?: string };
 };
 
-const KEYS = ["name", "accountId", "domain", "workersSubdomain", "access", "limits", "instanceType", "disabled", "names", "agy"];
+const KEYS = ["name", "accountId", "domain", "workersSubdomain", "access", "limits", "instanceType", "disabled", "names", "agy", "runBackupDays"];
 export const TEAM_DOMAIN = /^https:\/\/[a-z0-9-]+\.cloudflareaccess\.com$/;
 export const AUD = /^[0-9a-f]{64}$/;
 const HOST = /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/;
@@ -59,6 +62,7 @@ export function parseSettings(input: unknown): Settings {
       fail(`limits.containers must be an integer of ${MIN_CONTAINERS} or more. One container is kept for the page, and every API run and every session started from a chat gets a container of its own, so everything can no longer share one. Remove limits.containers to use the default (${MIN_CONTAINERS}), or set a larger number. limits.monthlyHours still caps the total of all containers`);
   }
   if (s.instanceType !== undefined && !INSTANCE_TYPES.includes(s.instanceType)) fail(`instanceType must be one of ${INSTANCE_TYPES.join(", ")}`);
+  if (s.runBackupDays !== undefined && (!Number.isInteger(s.runBackupDays) || s.runBackupDays < 1)) fail("runBackupDays must be a whole number of 1 or more");
   if (s.disabled !== undefined && typeof s.disabled !== "boolean") fail("disabled must be true or false");
   if (s.agy !== undefined) {
     for (const k of Object.keys(s.agy ?? {})) if (k !== "tasks") fail(`unknown key "agy.${k}"`);
@@ -111,6 +115,8 @@ export function voidConfig(s: Settings): Parameters<typeof defineConfig>[0] {
         MAX_PARALLEL_RUNS: String(s.limits?.parallelRuns ?? 2),
         MAX_RUN_MINUTES: String(s.limits?.runMinutes ?? 30),
         MAX_CONTAINERS: String(s.limits?.containers ?? MIN_CONTAINERS),
+        // run の台の退避を残す日数（lib/retention.ts）
+        RUN_BACKUP_DAYS: String(s.runBackupDays ?? RUN_BACKUP_DAYS),
         // 本人の agy のログインを使ってよい task（docs/09）。空なら、どの task も使えない
         AGY_TASKS: s.agy?.tasks.join(",") ?? "",
         // 画面に出す大きさ。起動のときには選べない（Void の生成するクラスに固定される）

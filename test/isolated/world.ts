@@ -161,6 +161,7 @@ const bucket = {
     return { size: out.length, body: new Blob([out as Uint8Array<ArrayBuffer>]).stream() };
   },
   delete: async (k: string) => void r2.objects.delete(k),
+  list: async ({ prefix }: { prefix: string }) => ({ objects: [...r2.objects.keys()].filter((k) => k.startsWith(prefix)).map((key) => ({ key, uploaded: new Date() })), truncated: false }),
 };
 const files = {
   writeFile: async (path: string, body: unknown) => {

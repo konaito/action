@@ -214,6 +214,10 @@ const ERRORS = {
   container_lost: ["The container stopped unexpectedly. The next start restores the last backup", "コンテナが途中で止まりました。最後に保存したところから戻せます"],
   save_failed: ["Could not save before stopping (attempt {tries}): {reason}", "止める前の保存に失敗しました（{tries}回目）: {reason}"],
   destroy_failed: ["Could not remove the container: {reason}", "コンテナを消せませんでした: {reason}"],
+  run_backup_removed: [
+    "The saved files of this session were deleted because its container had not been used for a while, so it cannot be continued. If it has a pull request, send pr with \"new\": true to start again from its branch. Otherwise start a new run",
+    "このセッションの退避は、コンテナがしばらく使われなかったので消しました。続きはできません。PR があれば pr と \"new\": true を送ると、そのブランチから新しく始めます。無ければ新しい run を頼んでください",
+  ],
   backups_broken: ["No backup can be restored. All of them are damaged", "戻せる退避がありません。どれも壊れていました"],
   backup_other_container: ["Backup {object} belongs to another container", "退避 {object} は別のコンテナのものです"],
   backup_missing: ["Backup {object} is not in R2", "退避 {object} が R2 にありません"],

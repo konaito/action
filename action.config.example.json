@@ -9,5 +9,6 @@
   },
   "limits": { "monthlyHours": 40, "sessionHours": 6, "idleMinutes": 15 },
   "instanceType": "standard-1",
+  "runBackupDays": 14,
   "disabled": false
 }

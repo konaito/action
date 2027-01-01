@@ -290,6 +290,13 @@ async function getSandbox(id: string) {
 // ---- R2、GitHub
 
 export const bucket = new Map<string, string>();
+const uploaded = new Map<string, number>();
+export const failing = { delete: false };
+/** R2 に、いまの時刻で物を置く */
+export const place = (key: string) => {
+  bucket.set(key, "x");
+  uploaded.set(key, now);
+};
 export const github = {
   pulls: [] as { number: number; branch: string }[], comments: [] as { issue: number; body: string }[], closed: new Set<number>(),
   /** 既定のブランチの先頭と、その commit の .action/tasks.json。null は無いファイル */
@@ -351,10 +358,18 @@ mock.module("void/storage", () => ({
     put: async (k: string, b: ReadableStream) => {
       const t = await new Response(b).text();
       bucket.set(k, t);
+      uploaded.set(k, now);
       return { size: t.length };
     },
     get: async (k: string) => (bucket.has(k) ? { body: new Blob([bucket.get(k)!]).stream() } : null),
-    delete: async (k: string) => void bucket.delete(k),
+    delete: async (k: string) => {
+      if (failing.delete) throw new Error("r2 delete failed");
+      bucket.delete(k);
+    },
+    list: async ({ prefix }: { prefix: string }) => ({
+      objects: [...bucket.keys()].filter((k) => k.startsWith(prefix)).sort().map((key) => ({ key, uploaded: new Date(uploaded.get(key) ?? now) })),
+      truncated: false,
+    }),
   }),
 }));
 mock.module("void/sandbox", () => ({ VoidPlatformSandbox: class {}, getSandbox }));
@@ -365,7 +380,8 @@ await import("../../durable-objects/workspace");
 /** 全部を空にして始める。vars は Worker の変数 */
 export async function reset(vars: Record<string, string> = {}) {
   env = { AGENT_CLOUD_SECRET: SECRET, STORAGE: {}, ...vars };
-  for (const m of [nodes, boxes, bucket]) m.clear();
+  for (const m of [nodes, boxes, bucket, uploaded]) m.clear();
+  failing.delete = false;
   for (const s of [cut, github.closed]) s.clear();
   startsToCut = 0;
   for (const a of [rpc, logs, github.pulls, github.comments, github.reads, github.statuses, github.statusFails, pendingWork]) a.length = 0;
@@ -450,6 +466,7 @@ type Api = {
   cancelRun(id: string, tokenId: string): Promise<{ ok: boolean; run?: Run; error?: { code: string } }>;
   runOutput(id: string, tokenId: string): Promise<{ tail: string; bytes: number; truncated: boolean } | null>;
   start(apiOnly?: boolean): Promise<{ ok: boolean; error?: { code: string } }>;
+  startEnvironment(env: string): Promise<{ ok: boolean; error?: { code: string } }>;
   setKey(a: { kind: string; value: string }): Promise<void>;
   deleteKey(): Promise<void>;
   stop(reason?: string): Promise<{ ok: boolean }>;
