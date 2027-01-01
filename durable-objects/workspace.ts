@@ -1,5 +1,7 @@
 // 作業場所の持ち主。鍵、GitHub と外部の MCP、repo の環境変数、つなぎ、run、履歴の記録は全部ここに集める。
 // コンテナを起こす・止める・保存する判断と、費用の歯止めは lib/lifecycle.ts、退避は lib/backup.ts にある
+import type { T3Providers } from "../lib/t3-settings";
+import { agyAllowed, agyRepos, agyUnitId, isAgyUnit } from "../lib/agy";
 import { DurableObject } from "cloudflare:workers";
 import { defineDurableObject } from "void/durable";
 import type { Backup, RestoreFallback } from "../lib/backup";
@@ -352,6 +354,9 @@ class WorkspaceObject extends DurableObject<Env> {
     await this.fleet.known(id);
     if (isSettingsUnit(id) && (key === "claudeConfig" || key === "t3Providers")) return undefined;
     if (isIsolatedUnit(id) && (key === "claudeConfig" || key === "t3Providers" || key === "apiKey")) return undefined;
+    // main の ~/.claude の hook や plugin は、agy のログインのある台で動かさない。t3 は Antigravity だけを有効にして起こす
+    if (isAgyUnit(id) && key === "claudeConfig") return undefined;
+    if (isAgyUnit(id) && key === "t3Providers") return { codex: false, antigravity: true } satisfies T3Providers;
     return this.kv.get(key);
   }
   async unitPayload(id: string, what: Pushed): Promise<Payload> {
@@ -406,6 +411,8 @@ class WorkspaceObject extends DurableObject<Env> {
   async unitSessions(id: string, session: string, batch: { list: T3List; details?: Record<string, T3Thread> }) {
     await this.ledgerOnly();
     await this.fleet.known(id, session);
+    // 行を控えないので、API の続きの run は agy の台の会話を指せない
+    if (isAgyUnit(id)) return { read: [] };
     return { read: await this.ingestSessions(id, batch.list, batch.details) };
   }
   async unitRunFiles(id: string) {
@@ -549,6 +556,8 @@ class WorkspaceObject extends DurableObject<Env> {
    */
   private async openUnit(id: string): Promise<Result> {
     if (isIsolatedUnit(id)) return { ok: false, error: msg("environment_not_found") };
+    // agy の台は、/action のログインの欄（openAgy）からだけ開く
+    if (isAgyUnit(id)) return { ok: false, error: msg("agy_open_from_page") };
     const r = await this.fleet.start(id, false);
     if (r.ok) await this.unit(id).unitOpen();
     return r;
@@ -898,6 +907,42 @@ class WorkspaceObject extends DurableObject<Env> {
   async settingsChatView(): Promise<{ phase: Phase; error: Text | null; environment: string | null }> {
     await this.ledgerOnly();
     return { ...(await this.unit(SETTINGS_UNIT).unitView()), environment: await this.environmentOf(SETTINGS_UNIT) };
+  }
+
+  // ---- agy のログインの台（docs/09 の「定時の run で agy を使う」）
+
+  /** 画面の「ログインのコンテナを開く」。run がある間は開かない。run と人が同じ台を同時に使わないため */
+  async openAgy(repo: string): Promise<Result> {
+    await this.ledgerOnly();
+    const name = agyRepos(this.env).find((r) => r.toLowerCase() === repo.toLowerCase());
+    if (!name) return { ok: false, error: msg("agy_not_allowed", { repo }) };
+    const id = await agyUnitId(name);
+    let r: Result = { ok: false, error: msg("agy_busy") };
+    await this.inTurn(async () => {
+      if ((await this.activeRuns()).some((x) => x.container === id)) return;
+      await this.bindUnitRepo(id, name);
+      r = await this.fleet.start(id, false);
+      if (r.ok) await this.unit(id).unitOpen();
+    });
+    return r;
+  }
+  /** 画面の「保存して止める」。ログインは止めるときに保存する */
+  async stopAgy(repo: string): Promise<Result> {
+    await this.ledgerOnly();
+    const id = await agyUnitId(repo);
+    return (await this.fleet.stop(id, "user")) ? { ok: true } : { ok: false, error: msg("not_running") };
+  }
+  /** 画面が読む。台は起こさない */
+  async agyView(): Promise<{ repo: string; phase: Phase; error: Text | null; environment: string | null }[]> {
+    await this.ledgerOnly();
+    const units = await this.fleet.units();
+    return Promise.all(
+      agyRepos(this.env).map(async (repo) => {
+        const id = await agyUnitId(repo);
+        const v = (await this.kv.get<{ repo: string }>(unitRepoKey(id))) ? await this.unit(id).unitView() : { phase: "stopped" as Phase, error: null };
+        return { repo, phase: v.phase, error: v.error, environment: id in units ? await this.environmentOf(id) : null };
+      }),
+    );
   }
 
   /** 預かったトークンで読める repo。読めなかったトークンは、owner と理由を返す */
@@ -1819,6 +1864,7 @@ class WorkspaceObject extends DurableObject<Env> {
     if ("error" in parsed) return invalid(parsed.error);
     const spec = parsed.tasks[req.task];
     if (!spec) return { status: 400, error: msg("task_not_found", { repo: repo.name, file, task: req.task }) };
+    if (spec.agy && !agyAllowed(this.env, repo.name, req.task)) return { status: 403, error: msg("agy_not_allowed", { repo: repo.name }) };
     if (spec.claude) {
       const held = await this.claudeHeld();
       if (held) return held;
@@ -1845,7 +1891,7 @@ class WorkspaceObject extends DurableObject<Env> {
     return this.enqueue(
       {
         id, repo: repo.name, issue: 0, title: req.task, source: req.source, model: null, state: "queued", createdAt: now, updatedAt: now, branch: "", base: repo.defaultBranch,
-        turns: 0, answered: 0, nudged: 0, retries: 0, tokenId, kind: "task", task: req.task, commit, spec, container: spec.isolated ? isolatedUnitId(id) : containerIdOf(id),
+        turns: 0, answered: 0, nudged: 0, retries: 0, tokenId, kind: "task", task: req.task, commit, spec, container: spec.isolated ? isolatedUnitId(id) : spec.agy ? await agyUnitId(repo.name) : containerIdOf(id),
         ...(input ? { hasInput: true as const } : {}), ...(given !== null && given.length < MASKED_CHARS ? { shortInput: true as const } : {}), ...(sha ? { sha } : {}),
       },
       idemKey,
@@ -1894,7 +1940,8 @@ class WorkspaceObject extends DurableObject<Env> {
     if (isSettingsUnit(run.container)) throw new Error("runs never go to the settings container");
     if (isIsolatedUnit(run.container) !== (run.spec?.isolated === true)) throw new Error("only an isolated run goes to an isolated container");
     if (isIsolatedUnit(run.container)) await this.kv.put(isolatedKey(run.container!), { repo: run.repo, claude: run.spec!.claude } satisfies IsolatedUnit);
-    if (run.container === containerIdOf(run.id)) await this.bindUnitRepo(run.container, run.repo);
+    if (isAgyUnit(run.container) !== (run.spec?.agy === true)) throw new Error("only an agy task goes to an agy container");
+    if (run.container === containerIdOf(run.id) || isAgyUnit(run.container)) await this.bindUnitRepo(run.container!, run.repo);
     if (input) await this.kv.put(inputKey(run.id), input);
     await this.putRun(run);
     await this.statusDue(run);
@@ -2193,12 +2240,14 @@ class WorkspaceObject extends DurableObject<Env> {
 
   private async endRun(r: Run, state: RunState, error?: RunError) {
     const now = Date.now();
+    // 待っているだけの run は台を使っていない。台を起こし始めた後なら、agy の台を止める
+    const usedAgy = isAgyUnit(r.container) && r.state !== "queued";
     Object.assign(r, { state, endedAt: now }, error ? { error } : {});
     delete r.waitUntil;
     await this.dropTaskKeys(r);
     const wrote = await this.putRun(r);
     await this.kv.put("runActive", ((await this.kv.get<string[]>("runActive")) ?? []).filter((x) => x !== r.id));
-    if (r.container && isIsolatedUnit(r.container) && r.container in (await this.fleet.units())) this.ctx.waitUntil(this.fleet.stop(r.container, "run-ended"));
+    if (r.container && (isIsolatedUnit(r.container) || usedAgy) && r.container in (await this.fleet.units())) this.ctx.waitUntil(this.fleet.stop(r.container, "run-ended"));
     if (!wrote) return;
     await this.statusDue(r);
     await this.linkSession(r).catch((e) => console.error(`history: ${message(e)}`));
@@ -2423,6 +2472,8 @@ class WorkspaceObject extends DurableObject<Env> {
     const active = await this.activeRuns();
     const placed = active.find((r) => r.container === at && r.state === "starting" && r.startedAt === undefined);
     if (placed) return ready(placed) ? placed : null;
+    // agy の台は、止まった状態から起こした run だけを走らせる。続けて走らせると、前の run の残り物がある台になる
+    if (isAgyUnit(at)) return null;
     return pickNext(active, Date.now(), (await this.limits()).parallelRuns, (r) => placeOf(r) === at && ready(r));
   }
 
@@ -2433,7 +2484,7 @@ class WorkspaceObject extends DurableObject<Env> {
       Object.assign(r, { state: "running", turns: Math.max(r.turns, 1), sentRunCount: r.sentRunCount ?? 1 });
       return void (await this.putRun(r));
     }
-    if ((r.startTries ?? 0) >= 2) {
+    if ((r.startTries ?? 0) >= 2 || r.spec?.agy) {
       const e: RunError = { kind: "internal", message: msg("run_start_interrupted") };
       await this.endRun(r, "failed", e);
       if ((r.kind ?? "issue") === "issue") await this.commentFailure(r, e);
@@ -2485,6 +2536,11 @@ class WorkspaceObject extends DurableObject<Env> {
    */
   private async beginTask(r: Run): Promise<{ run: Run; text: string; model: string; task: TaskLaunch } | null> {
     const spec = r.spec!;
+    // 並んでいる間に、持ち主が許可を外しうる
+    if (spec.agy && !agyAllowed(this.env, r.repo, r.task!)) {
+      await this.endRun(r, "failed", { kind: "auth", message: msg("agy_not_allowed", { repo: r.repo }) });
+      return null;
+    }
     const e = await this.loadEnv(r.repo);
     const missing = spec.env.filter((n) => !e.vars[n]);
     if (missing.length) {
@@ -2505,7 +2561,7 @@ class WorkspaceObject extends DurableObject<Env> {
       const key = await this.kv.get<StoredKey>("apiKey");
       Object.assign(env, claudeLaunchEnv(key ? { kind: key.kind ?? "api-key" } : null), { NODE_EXTRA_CA_CERTS: EGRESS_CA });
     }
-    const task = { argv: spec.command, cwd: spec.cwd, timeoutSec: spec.timeoutMinutes * 60, env, redact };
+    const task = { argv: spec.command, cwd: spec.cwd, timeoutSec: spec.timeoutMinutes * 60, env, redact, ...(spec.agy ? { agy: true as const } : {}) };
     if (new TextEncoder().encode(JSON.stringify(task)).length + 1024 > TASK_LAUNCH_BYTES) {
       await this.endRun(r, "failed", { kind: "internal", message: msg("task_too_large", { kib: TASK_LAUNCH_BYTES / 1024 }) });
       return null;
@@ -2545,6 +2601,7 @@ class WorkspaceObject extends DurableObject<Env> {
       return { do: "clean" };
     }
     if (seen.lost) await this.finishTask(r, seen, "failed", { kind: "stopped", message: msg("task_lost") }, null);
+    else if (seen.signedOut) await this.finishTask(r, seen, "failed", { kind: "auth", message: msg("agy_signed_out") }, seen.exitCode);
     else if (seen.spawnError !== null) {
       const reason = taskOutput({ tail: seen.spawnError.slice(0, 300), bytes: 0 }, Object.values(await this.taskValues(r))).tail;
       await this.finishTask(r, seen, "failed", { kind: "internal", message: msg("task_spawn_failed", { reason }) }, null);
@@ -2568,7 +2625,8 @@ class WorkspaceObject extends DurableObject<Env> {
     };
     // 決まった命令の run は、切れたものだけを1回やり直す。台本は同じ run を2回走らせない。issue には書かない
     if (r.kind === "task") {
-      if (startFailure(e.log, Date.now()).retry && tries < 2) return again();
+      // agy の task は自動でやり直さない。台が起きたままのやり直しは、前の試みの残りがある台で走る
+      if (!r.spec?.agy && startFailure(e.log, Date.now()).retry && tries < 2) return again();
       return this.endRun(r, "failed", { kind: "internal", message: msg("run_start_failed", { reason: e.shown }) });
     }
     if (r.kind === "follow-up" || r.kind === "pr") {

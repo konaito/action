@@ -257,7 +257,7 @@ t3の画面の作りに頼っているので、版を上げるときは`scripts/
 
 ### 人が台を起こす
 
-人が`main`以外の台を起こすのは、台帳の`openUnit`だけである。呼ぶのは、止まった台の画面の「起こす」、`/action`の履歴の「開く」と「リポジトリを開く」（#97）と「設定のチャットを開く」（#8、docs/11）の4つのPOSTと、No projectの会話から始めるrepoの会話（#63）である。runの台を起こす`dispatchRuns`とは別にした。
+人が`main`以外の台を起こすのは、台帳の`openUnit`と、agyのログインの台を開く`openAgy`（#157、docs/09）だけである。`openUnit`は`agy-`の台を断る。呼ぶのは、止まった台の画面の「起こす」、`/action`の履歴の「開く」と「リポジトリを開く」（#97）と「設定のチャットを開く」（#8、docs/11）の4つのPOSTと、No projectの会話から始めるrepoの会話（#63）である。runの台を起こす`dispatchRuns`とは別にした。
 
 - 台数と月の時間は、`main`と同じに数える（`Fleet.start`）。上限に当たれば起こさず、理由（`container_limit`、`month_limit`、`disabled`）を返す。ほかの台は止めない
 - `main`のために空けておく1台（上の「runの台」）は、人が起こす台には当てはめない。人が自分で選んで起こすためである
@@ -347,7 +347,7 @@ t3 0.1.16の画面は1113個、156MBで、いちばん大きいファイルは23
 | agyのログイン | `~/.t3/userdata/providers/antigravity/` |
 | t3の設定のProvidersで、CodexとAntigravityを有効にした値 | `~/.t3/userdata/settings.json` |
 
-runはClaude Codeだけを使うので、CodexとAntigravityのログインとProvidersの値が無くても困らない。Providersの有効は、人が起こした台にだけ写す（#63、下の「`main`の設定を写す」）。Codexとagyのログインの扱いは決まっていない（#44）。Codexのログインを2台で使い回すと、どちらかのログインが切れるおそれがある（[docs/09](09-codex-agy.md)）。
+issueとPRのrunはClaude Codeだけを使うので、CodexとAntigravityのログインとProvidersの値が無くても困らない。agyを使う定時のtaskは、ログインのファイルだけを退避する専用の台`agy-<hash>`で走り、ログインはその台で入れる（[docs/09](09-codex-agy.md#定時のrunでagyを使う)）。Providersの有効は、人が起こした台にだけ写す（#63、下の「`main`の設定を写す」）。Codexとagyのログインの扱いは決まっていない（#44）。Codexのログインを2台で使い回すと、どちらかのログインが切れるおそれがある（[docs/09](09-codex-agy.md)）。
 
 終わった会話の台の退避と、`environments`の対応は、今は消さない。R2の量は台の数に比例して増える。消す時期は決まっていない（#44）。
 

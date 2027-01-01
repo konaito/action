@@ -41,7 +41,7 @@ const CLAUDE_CONFIG_IN = `${DIR}/claude-config-in.bin`;
  * latestTurnAt は、t3 の記録の一番新しいターンの依頼か終わりの時刻。前の版のイメージと、ターンの無いコンテナは返さない（#72）
  */
 export type Turns = { active: number; waiting: number; completed: number; failed: number; latestTurnAt?: unknown; codexAuthAt?: number | null; envNeed?: unknown; projectStarts?: unknown; /** since を渡したときの、動いた会話（#94）。前の版のイメージは返さない */ moved?: unknown };
-export type Saved = { path: string; size: number; ms: number; live: boolean };
+export type Saved = { path: string; size: number; ms: number; live: boolean; /** agy のログインだけを頼んだときに返る。前の版のイメージは返さない */ login?: boolean };
 export type ClaudeConfigSaved =
   | { changed: false; fingerprint: string }
   | { changed: true; fingerprint: string; path: string; size: number; ms: number; settings: "copied" | "none" | "link" | "unreadable" };
@@ -50,7 +50,7 @@ export type GitHubSetup = { default: string | null; tokens: { owner: string | nu
  * 決まった命令の run で、台帳が開けて渡す分。env は HOME と PATH のほかに渡す全部（repo の環境変数と Claude の目印）。
  * redact は出力で値を伏せる名前で、repo の環境変数だけを入れる。目印と設定の値（"1" など）まで伏せると、出力の数字が読めなくなる
  */
-export type TaskLaunch = { argv: string[]; cwd: string; timeoutSec: number; env: Record<string, string>; redact: string[] };
+export type TaskLaunch = { argv: string[]; cwd: string; timeoutSec: number; env: Record<string, string>; redact: string[]; agy?: true };
 /** container/task.mjs read の出力。exitCode はシグナルで終わったら 128+番号、走らなかったら null。lost は始めた後に監督を見失ったこと */
 export type TaskSeen = {
   state: "running" | "done" | "missing";
@@ -59,6 +59,8 @@ export type TaskSeen = {
   timedOut: boolean;
   stopped: boolean;
   lost: boolean;
+  /** agy のログインが無くて走らせなかったか、action-agy がログインの失効を見た。前の版のイメージは返さない */
+  signedOut?: boolean;
   spawnError: string | null;
   bytes: number;
   tail: string;
@@ -144,8 +146,8 @@ export function containerOf(id: string) {
   /** withEnv なら、足りない変数の知らせと、repo で始める頼みを読んでコンテナから消す。拾うのは1分ごとの見回りだけにする */
   const turns = (withEnv = false, since?: string) => state<Turns>(["turns", ...(withEnv ? ["--env"] : []), ...(since === undefined ? [] : [`--moved=${since}`])], 30_000);
   const metrics = () => state<Record<string, unknown>>(["metrics"], 30_000);
-  const save = (live: boolean, key: string, withClaudeConfig = true) =>
-    state<Saved>(["save", ...(live ? ["--live"] : []), ...(withClaudeConfig ? [] : ["--no-claude-config"])], 600_000, { AGENT_CLOUD_BACKUP_KEY: key });
+  const save = (live: boolean, key: string, withClaudeConfig = true, agyLogin = false) =>
+    state<Saved>(["save", ...(agyLogin ? ["--agy-login"] : [...(live ? ["--live"] : []), ...(withClaudeConfig ? [] : ["--no-claude-config"])])], 600_000, { AGENT_CLOUD_BACKUP_KEY: key });
   // 止めるときは保存の後、壊す前に流れる。止まったままコンテナの時間を延ばさないよう、退避より短く切る
   const saveClaudeConfig = (prev: string, key: string) => state<ClaudeConfigSaved>(["claude-save", prev], 120_000, { AGENT_CLOUD_BACKUP_KEY: key });
 
@@ -189,7 +191,7 @@ export function containerOf(id: string) {
     JSON.parse(
       await run(["node", "/opt/agent-cloud/task.mjs", "start", a.run], {
         timeoutMs: 180_000,
-        env: { ACTION_TASK: JSON.stringify({ repo: a.repo, commit: a.commit, cwd: a.cwd, argv: a.argv, timeoutSec: a.timeoutSec, env: a.env, redact: a.redact }) },
+        env: { ACTION_TASK: JSON.stringify({ repo: a.repo, commit: a.commit, cwd: a.cwd, argv: a.argv, timeoutSec: a.timeoutSec, env: a.env, redact: a.redact, ...(a.agy ? { agy: true } : {}) }) },
         hide: false,
       }),
     );

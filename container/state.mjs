@@ -3,6 +3,7 @@
 //                                     repo で始める頼み（projectStarts、projects.mjs の takeStarts）も読んで消す
 //                                     --moved=<時刻> なら、その時刻から後に動いた会話（moved）も返す。時刻が空なら全部（#94）
 //   node state.mjs transcript <スレッド>   会話の題と、行を開いたときの中身（docs/05 の「会話の中身の写し」）
+//   node state.mjs save --agy-login   agy のログインのファイルだけを保存する（定時の run で agy を使う台、docs/09）。無ければ何も作らず login が false
 //   node state.mjs save [--live] [--no-claude-config]   保存する場所を1つの暗号化したファイルにまとめる（/tmp/agent-cloud/save.bin）。
 //                                     --no-claude-config なら、~/.claude のうち main から写す分（CLAUDE_CONFIG）を入れない。main 以外の台は起こすたびに写すため
 //   node state.mjs restore            /tmp/agent-cloud/restore.bin を復号して元の場所へ戻す
@@ -25,6 +26,7 @@ import { chmodSync, createReadStream, createWriteStream, existsSync, lstatSync, 
 import { pipeline } from "node:stream/promises";
 import { DatabaseSync, backup as sqliteBackup } from "node:sqlite";
 import { createZstdCompress, createZstdDecompress, constants } from "node:zlib";
+import { agyLoginFiles } from "./agy-login.mjs";
 import { takeStarts } from "./projects.mjs";
 import { take } from "./repo-env.mjs";
 import { hasChanges, repoGit } from "./repo-git.mjs";
@@ -255,6 +257,21 @@ export function loosen(paths, dir, file) {
         chmodSync(path, mode);
       } catch {}
   };
+}
+
+/** この台の退避は、ログインのほかを次の起動へ持ち越さない。repo のコードが HOME に書いた物は、台と一緒に消える */
+async function saveAgyLogin() {
+  const t0 = Date.now();
+  const files = agyLoginFiles(HOME);
+  if (!files.length) {
+    key();
+    return { path: "", size: 0, ms: Date.now() - t0, live: false, login: false };
+  }
+  mkdirSync(RUN, { recursive: true });
+  const tmp = `${RUN}/save.tmp`;
+  await packTo(["-cf", "-", "-C", HOME, ...files], tmp, key(), files);
+  renameSync(tmp, `${RUN}/save.bin`);
+  return { path: `${RUN}/save.bin`, size: statSync(`${RUN}/save.bin`).size, ms: Date.now() - t0, live: false, login: true };
 }
 
 async function save(live, withClaudeConfig) {
@@ -554,7 +571,7 @@ if (import.meta.main) {
       const env = rest.includes("--env");
       out({ ...turns(), codexAuthAt: codexAuthAt(), ...(env ? { envNeed: envNeed(), projectStarts: projectStarts() } : {}), ...(since === undefined ? {} : { moved: moved(since) }) });
     } else if (cmd === "transcript") out(transcript(rest[0]));
-    else if (cmd === "save") out(await save(rest.includes("--live"), !rest.includes("--no-claude-config")));
+    else if (cmd === "save") out(rest.includes("--agy-login") ? await saveAgyLogin() : await save(rest.includes("--live"), !rest.includes("--no-claude-config")));
     else if (cmd === "restore") out(await restore());
     else if (cmd === "claude-save") out(await claudeSave(rest[0] ?? ""));
     else if (cmd === "claude-apply") out(await claudeApply());

@@ -116,6 +116,13 @@ details[open] summary { margin: 0 0 16px; }
     <ul id="chat-changes-list"></ul>
   </div>
 </section>
+<section id="agy-section" data-count="0" hidden>
+  <h2>${h("agy_title")}</h2>
+  <p class="sub">${h("agy_note")}</p>
+  <ul id="agy-list"></ul>
+  <p class="sub" id="agy-state" role="status"></p>
+  <p class="error" id="agy-error" role="alert" hidden></p>
+</section>
 <section id="history-section" data-count="0">
   <h2>${h("history")}</h2>
   <p class="sub" id="history-note">${h("history_note")}</p>
@@ -501,6 +508,51 @@ $("chat-open").onclick = async () => {
   chatUntil = Date.now() + 20 * 60000;
   watchChat();
 };
+let agyTimer;
+let agyWanted = "";
+let agyUntil = 0;
+async function loadAgy() {
+  clearTimeout(agyTimer);
+  const r = await api("agy", { cache: "no-store" }).catch(() => null);
+  if (!r || !r.ok) { if (agyWanted && Date.now() < agyUntil) agyTimer = setTimeout(loadAgy, 2000); return; }
+  const { repos } = await r.json();
+  $("agy-section").dataset.count = String(repos.length);
+  show("agy-section", repos.length > 0);
+  $("agy-list").replaceChildren(...repos.map(agyItem));
+  const v = repos.find((x) => x.repo === agyWanted);
+  if (v && v.phase === "running" && v.environment) { agyWanted = ""; openIn(v.environment, "/"); return; }
+  if (agyWanted && (!v || v.phase === "stopped" || Date.now() > agyUntil)) {
+    agyWanted = "";
+    $("agy-state").textContent = "";
+    fail("agy-error", v && v.error ? v.error : t(v && v.phase === "stopped" ? "agy_stopped" : "chat_slow"));
+  }
+  if (agyWanted || (!document.hidden && repos.some((x) => x.phase !== "stopped"))) agyTimer = setTimeout(loadAgy, agyWanted ? 2000 : 10000);
+}
+function agyItem(x) {
+  const li = document.createElement("li");
+  li.dataset.repo = x.repo;
+  li.dataset.phase = x.phase;
+  const text = document.createElement("span");
+  text.textContent = x.repo + t("dot") + t("phase_" + x.phase);
+  const button = (action, label) => {
+    const b = document.createElement("button");
+    b.type = "button"; b.dataset.action = action; b.textContent = label;
+    b.onclick = async () => {
+      b.disabled = true;
+      if (await act("agy", json("POST", { repo: x.repo, action }), "agy-error") && action === "open") {
+        agyWanted = x.repo;
+        agyUntil = Date.now() + 20 * 60000;
+        $("agy-state").textContent = t("agy_starting");
+      }
+      loadAgy();
+    };
+    return b;
+  };
+  li.append(text, button("open", t("agy_open")), ...(x.phase === "running" ? [button("stop", t("stop_label"))] : []));
+  return li;
+}
+loadAgy();
+document.addEventListener("visibilitychange", () => { if (!document.hidden) loadAgy(); });
 $("open").onclick = (e) => { e.preventDefault(); openT3("/#no-project"); };
 $("start").onclick = async () => { $("start").disabled = true; goWhenReady = await act("start", { method: "POST" }, "error"); $("start").disabled = false; if (goWhenReady) refresh(); };
 $("stop").onclick = async () => { if (await act("stop", { method: "POST" }, "error")) refresh(); };

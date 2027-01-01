@@ -10,7 +10,7 @@ Refs #10。t3の画面の会話で、Claude Codeに加えてCodexとAntigravity 
 
 ## 決めたこと
 
-- 対象は、t3の画面で人が進める会話だけである。`POST /api/runs`、ラベルから頼むrun、MCPから頼むrunは、Claude Codeのままにする。歯止めの多くがClaude Code専用だからである（「歯止め」の節）
+- 対象は、t3の画面で人が進める会話と、持ち主が許した定時のtaskである（「定時のrunでagyを使う」の節、#157）。issueとPRのrun（`POST /api/runs`、ラベル、MCPから頼むもの）は、Claude Codeのままにする。歯止めの多くがClaude Code専用だからである（「歯止め」の節）
 - 既定のモデルと、新しい会話の既定は、今までどおりClaude Codeにする
 - Codexとagyはイメージに焼く。版を固め、`$HOME`の外に置く（「イメージに焼く理由」の節）
 - t3の設定のProvidersで、CodexとAntigravityを既定で止めておく。使う人が自分で有効にする。使わない人の起動の時間、メモリ、退避は、焼く前と比べて計測のばらつきより大きな差が出なかった
@@ -80,6 +80,84 @@ t3は`agy acp --gemini-dir ~/.t3/userdata/providers/antigravity/<id> --app-data-
 - `GEMINI_HOME`（`~/.t3/userdata/providers/antigravity/<id>`）
 
 agy 1.5.32の変更の記録には、D-Busのセッションが無い環境（画面の無い機械とコンテナ）ではキーリングを使わない、と書いてある。このため、ログインは`GEMINI_HOME`の下のファイルに置かれる見込みだった。持ち主の環境で見た置き場は、この見込みと合う。どの環境変数が効いたかは確かめていない。straceで確かめようとしたが、手元の試験の機械はamd64をエミュレートしていて、システムコールを読めなかった。
+
+## 定時のrunでagyを使う
+
+`.action/tasks.json`のtask（docs/04の「決まった命令のrun」）から、agyを持ち主のGoogleアカウントのログインで呼べる（#157）。
+
+### 使う手順
+
+1. `action.config.json`に`"agy": { "tasks": ["example-owner/example-repo:agy-check"] }`を足し、`bun run setup`でデプロイし直す
+2. `/action`の「task が使う agy のログイン」で、そのリポジトリの「ログインのコンテナを開く」を押す
+3. 開いたT3 Codeの設定のProvidersで、Antigravityの「Sign in」を押してログインする（上の「ログインの手順」のagyの2から5と同じ）
+4. `/action`に戻り、同じ欄の「保存して止める」を押す
+5. リポジトリの既定のブランチの`.action/tasks.json`にtaskを書く
+
+```json
+{ "tasks": { "agy-check": { "command": ["action-agy", "-p", "Reply with OK"], "timeoutMinutes": 10, "agy": true } } }
+```
+
+上の`agy-check`は何も投稿せず、agyの返事だけをrunの出力に出す。ログインとモデルの呼び出しを確かめるのに使う。
+
+### 2つの指定
+
+`tasks.json`の`"agy": true`と、`action.config.json`の`agy.tasks`の両方が要る。`tasks.json`だけで使える形にすると、そのリポジトリの既定のブランチに書ける人が、taskを足すだけでログインを読める。`agy.tasks`はデプロイの設定なので、画面、MCP、設定のチャット、コンテナの中からは変えられない。許していないtaskは、403 `agy_not_allowed`で断る。
+
+許可はリポジトリとtaskの名前の組で、命令の中身は固定しない。許したtaskの名前の命令は、既定のブランチに書ける人が書き換えられる。そのtaskで動くコードは、ログインのファイルを読める。許すのは、既定のブランチに書ける人を信用できるリポジトリだけにする。
+
+### 専用のコンテナ
+
+- リポジトリごとに1つ。idは`agy-`で始まる。`isolated`とは一緒に使えない
+- 退避するのは、agyのログインのファイル（`antigravity-acp/antigravity-oauth-token`と`cache/acp-auth-state.json`）だけである。起こすたびに空のホームから始まるので、前のrunのworktree、プロセス、repoのコードがHOMEやagyの`config/`に書いた物は残らない。symlinkに置き換わったファイルは保存しない
+- ログインのファイルが無いときは保存しない。画面でログアウトしても、前の退避のログインが次の起動で戻る。使うのをやめるときは、`agy.tasks`から外し、Googleアカウントの側でアクセスを取り消す
+- `main`の`~/.claude`の写しは渡さない。hookやpluginを、ログインのある台で動かさないためである
+- 会話の一覧と中身は台帳に控えない。APIの続きのrunは、この台の会話を指せない
+- 開けるのは`/action`のagyの欄だけである。止まった台の画面の「起こす」と、MCPの`start_container`では開かない
+
+### runの進み方
+
+- runは、台が止まっているときに起こして、1件ずつ走らせる。終わると台を止め、そのときにログインを保存する。次のrunは起こし直した台で走る
+- 人がログインのコンテナを開いている間、runは待つ。runが待っているか動いている間は、開けない
+- ログインが無ければ、命令を起こさずに`auth`で失敗する。命令の中で`action-agy`がログインの失効を見たときも、命令の終了コードにかかわらず`auth`で失敗する
+- 自動のやり直しはしない。起動の途中で切れたrunも、失敗で終える
+
+### `action-agy`
+
+taskの命令は、`agy`でなく`action-agy`を呼ぶ。素の`agy -p`は、画面から入れたログインの置き場を見ない。
+
+```sh
+action-agy [agyのフラグ] -p "prompt"
+```
+
+- `--gemini_dir`と`--app_data_dir`で、画面の「Sign in」が書いた置き場を指す。この2つのフラグは、agy 1.5.32の`-p`のhelpに出ない
+- コンテナの中で1つずつ順に動かす。同じログインのagyが同時にトークンを更新すると壊れるという報告がある（[antigravity-cli#2098](https://github.com/google-antigravity/antigravity-cli/issues/2098)、直ったかは未確認）
+- 時間の上限は既定で600秒で、`ACTION_AGY_TIMEOUT`（秒）で変える。過ぎたら終了コード124
+- ログインが無いか切れていれば、終了コード77。ログインのURLは出力に出さない
+- 返事が空の終了コード0は、1にする
+- `login`、`logout`などの命令と、置き場を指すフラグは受けない
+
+### 確かめたこと
+
+agy 1.5.32を、ネットにつながないコンテナで、偽のGoogleの宛先を相手に動かした（`scripts/agy-login-check.sh`）。agyの版を上げるときは流す。
+
+- 画面の「Sign in」が動かす`agy acp --login`が書いたトークンを、`action-agy`の`agy -p`が読み、そのトークンでAPIを呼んだ
+- 期限の切れたアクセストークンは更新され、同じファイルに書き戻った
+- 更新を`invalid_grant`で断ると、`agy -p`はログインのURLを出して60秒待ち、終了コード1で終わった。`action-agy`は待たずに77で終わる
+- `agy -p`は、`--print-timeout`を20秒にしても94秒で終わった回がある。返事が空のまま終了コード0になった回がある
+- ログインの前のtaskは、命令を起こさずに失敗した
+
+[antigravity-cli#479](https://github.com/google-antigravity/antigravity-cli/issues/479)（コンテナでファイルのトークンが読まれない）は、この確かめでは起きなかったので、版は上げていない。
+
+未確認のことは次のとおりである。
+
+- 本物のアカウントで、モデルから返事が来ること。偽の宛先はモデルを返さない
+- 更新で本物のrefresh tokenが替わるか。替わる場合、runの途中で台が落ちると、古いトークンが戻って切れる見込みである
+- Cloudflareの上での起動、保存、停止
+- `main`で以前に入れたログインは写さない。この台では入り直す
+
+### 止められる危険
+
+[Antigravityの追加の利用規約](https://antigravity.google/terms)の6は、改変していないagyを画面なしで動かすことを認めている。ログインのトークンを公式の実行部分の外で使うこと、agyをモデルの中継にすること、利用枠を複数人で共有することは禁じている。許した使い方をしたという人が、アカウントを停止されたと報告している例もある。runを頼むAPIのトークンは、持ち主でない人が使える場所に置かない。失敗したrunを自動でやり直す仕事も組まない。
 
 ## イメージに焼く理由
 

@@ -412,6 +412,7 @@ t3の画面の会話では、CodexとAntigravity CLI（agy）も選べる。詳�
 - Workerは、どちらの値も読まず、要求にも付けない。agyのOAuthのトークンを公式の実行環境の外で使うことは、Antigravityの規約が禁じている
 - Codexは、ログインを更新するたびにrefresh tokenを替える。古い世代の退避から戻したときなどに、ログインが切れることがある。そのときは入り直す。切れる条件と入り直す手順は、docs/09の「Codexのrefresh token」にある
 - 手元の機械の`~/.codex/auth.json`やagyのログインを、コンテナに写さない。写しを2台で使うと、どちらかのログインが切れるおそれがある
+- 定時のtaskがagyを使うときは、リポジトリごとの専用のコンテナに入り直す。`main`のログインは写さない。持ち主が`action.config.json`で許したtaskだけがそのコンテナで走り、そのtaskのコードはログインを読める（[docs/09の「定時のrunでagyを使う」](09-codex-agy.md#定時のrunでagyを使う)）
 
 ## `main`の設定を写す
 

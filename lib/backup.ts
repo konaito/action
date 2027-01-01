@@ -1,6 +1,7 @@
 // 退避。コンテナの中の保存したものを暗号化したまま R2 に置き、起こすときに新しいものから戻す
 import { createStorage } from "void/storage";
 import type { Container, MAIN_CONTAINER } from "./container";
+import { isAgyUnit } from "./agy";
 import { open, seal, toB64 } from "./crypto";
 import { AppError, msg, textOf, type Text } from "./messages";
 import { message } from "./redact";
@@ -69,7 +70,14 @@ export class Backups {
   async saveTo(live: boolean) {
     const t0 = Date.now();
     const key = toB64(crypto.getRandomValues(new Uint8Array(32)));
-    const saved = await this.container.save(live, key, this.id === MAIN);
+    const agy = isAgyUnit(this.id);
+    const saved = await this.container.save(live, key, this.id === MAIN, agy);
+    if (agy) {
+      // 前の版のイメージは HOME を丸ごと保存するので、置かない
+      if (saved.login === undefined) throw new Error("the container image cannot save the agy sign-in alone");
+      // ログインの無い保存で、戻せる退避を押し出さない
+      if (!saved.login) return void (await this.note("agy-not-signed-in"));
+    }
     const object = `${backupPrefix(this.id)}${new Date(t0).toISOString()}.bin`;
     const bucket = createStorage(this.env.STORAGE);
     const { readable, writable } = new FixedLengthStream(saved.size);

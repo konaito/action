@@ -79,7 +79,7 @@ export type Thread = {
   pulls?: { repository: string; number: number; url: string; state: string }[];
 };
 export type Providers = { codex: boolean; antigravity: boolean };
-type Home = { environment: string; threads: Record<string, Thread>; repos: string[]; claude: Record<string, string>; providers?: Providers; t3Defaults?: string[] };
+type Home = { environment: string; threads: Record<string, Thread>; repos: string[]; claude: Record<string, string>; providers?: Providers; t3Defaults?: string[]; /** t3 の画面から入れた agy のログイン */ agyLogin?: string };
 export type Box = {
   id: string; up: boolean; home: Home; boots: number; runFiles: Record<string, string>; log: string[]; tmp: Map<string, string>; fail: Set<string>; during: Map<string, () => Promise<void>>; envNeed: unknown[];
   /** No project の会話の Claude が action-project start で置いた頼み */
@@ -91,11 +91,11 @@ export type Box = {
 };
 /** 偽の container/task.mjs が覚える1件。launch は start に渡った ACTION_TASK */
 export type Task = {
-  launch: { repo: string; commit: string; cwd: string; argv: string[]; timeoutSec: number; env: Record<string, string>; redact: string[] };
-  starts: number; state: "running" | "done"; exitCode: number | null; timedOut: boolean; lost: boolean; spawnError: string | null; tail: string; bytes: number; stopped: boolean; startedAt: number; endedAt: number | null;
+  launch: { repo: string; commit: string; cwd: string; argv: string[]; timeoutSec: number; env: Record<string, string>; redact: string[]; agy?: true };
+  signedOut?: boolean; starts: number; state: "running" | "done"; exitCode: number | null; timedOut: boolean; lost: boolean; spawnError: string | null; tail: string; bytes: number; stopped: boolean; startedAt: number; endedAt: number | null;
 };
 /** 命令が終わった形にする */
-export function endTask(t: Task, how: Partial<Pick<Task, "exitCode" | "timedOut" | "lost" | "spawnError" | "tail">> = {}) {
+export function endTask(t: Task, how: Partial<Pick<Task, "exitCode" | "timedOut" | "lost" | "spawnError" | "tail" | "signedOut">> = {}) {
   Object.assign(t, { state: "done", exitCode: 0, endedAt: now, ...how });
   t.bytes = new TextEncoder().encode(t.tail).length;
 }
@@ -160,6 +160,12 @@ async function exec(b: Box, argv: string[], envs: Record<string, string> = {}): 
     return JSON.stringify({ active: Object.values(b.home.threads).filter((t) => t.status === "running").length, waiting: 0, completed: 0, failed: 0, envNeed, projectStarts });
   }
   if (name === "state.mjs save") {
+    if (line.includes("--agy-login")) {
+      if (!b.home.agyLogin) return JSON.stringify({ path: "", size: 0, ms: 1, live: false, login: false });
+      const kept = JSON.stringify({ environment: freshHome().environment, threads: {}, repos: [], agyLogin: b.home.agyLogin });
+      b.tmp.set("/tmp/agent-cloud/save.bin", kept);
+      return JSON.stringify({ path: "/tmp/agent-cloud/save.bin", size: kept.length, ms: 1, live: false, login: true });
+    }
     const body = JSON.stringify(line.includes("--no-claude-config") ? { ...b.home, claude: {} } : b.home);
     b.tmp.set("/tmp/agent-cloud/save.bin", body);
     return JSON.stringify({ path: "/tmp/agent-cloud/save.bin", size: body.length, ms: 1, live: line.includes("--live") });
@@ -189,7 +195,7 @@ async function exec(b: Box, argv: string[], envs: Record<string, string> = {}): 
     const seen = (x: Task | undefined) =>
       JSON.stringify(
         x
-          ? { state: x.state, exitCode: x.exitCode, signal: null, timedOut: x.timedOut, stopped: x.stopped, lost: x.lost, spawnError: x.spawnError, bytes: x.bytes, tail: x.tail, startedAt: x.startedAt, endedAt: x.endedAt }
+          ? { state: x.state, exitCode: x.exitCode, signal: null, timedOut: x.timedOut, stopped: x.stopped, lost: x.lost, signedOut: x.signedOut ?? false, spawnError: x.spawnError, bytes: x.bytes, tail: x.tail, startedAt: x.startedAt, endedAt: x.endedAt }
           : { state: "missing", exitCode: null, signal: null, timedOut: false, stopped: false, lost: false, spawnError: null, bytes: 0, tail: "", startedAt: null, endedAt: null },
       );
     if (name === "task.mjs start") {

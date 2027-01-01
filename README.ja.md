@@ -13,6 +13,7 @@ English: [README.md](README.md)
 
 - ブラウザでT3 Codeを開きます。Claude Codeも同じコンテナで動き、ブラウザを閉じても作業が続きます
 - T3 Codeの会話で、CodexとAntigravity CLI（agy）も選べます。既定では止めてあり、T3 Codeの設定のProvidersで有効にして、自分のアカウントでログインします。ログインは止めた後も残ります。CodexのAutoの会話では、コミットや通信の前に、Codexが自分のモデルに可否を審査させます。Autoは手元のDockerで確かめましたが、Cloudflareの上ではまだ確かめていません（[docs/09](docs/09-codex-agy.md)）
+- 定時の命令（`.action/tasks.json`）から、agyを自分のGoogleのログインで呼べます。`action.config.json`で許したtaskだけが、リポジトリごとの専用のコンテナで走ります。本物のアカウントでの返事は、まだ確かめていません（[docs/09](docs/09-codex-agy.md#定時のrunでagyを使う)）
 - 書いた文から[対象のrepoを探し](#チャットから始める)、同じ会話をそのrepoで続けます
 - APIに[issueの番号を送ると、そのissueを直してPRを出します](#apiでissueを直す)。[ラベルから頼む](#ラベルからrunを頼む)GitHub Actionsの例もあります
 - [PRへの直し](#prへの直しを頼む)を、そのPRを出したセッションの続きとして頼めます。自分の文、レビューの指摘、落ちたCIを渡せます
@@ -344,6 +345,7 @@ claude mcp add --transport http action https://<自分のホスト>/api/mcp \
 | `limits.sessionHours` | `6` | 1回に続けて動かせる時間 |
 | `limits.idleMinutes` | `15` | 動いているターンが無いときに、止まるまでの分 |
 | `limits.containers` | `2` | 同時に動かすコンテナの数。最小は2です。1台は画面で使い、APIのrunと、プロジェクトの無い会話から始めたセッションは、専用のコンテナで動きます。1と書いてあると`bun run setup`が断るので、行を消すか2以上にしてください。画面からは変えません |
+| `agy.tasks` | なし | agyを自分のログインで使ってよい定時のtask。`"owner/repo:task"`の並びです（[docs/09](docs/09-codex-agy.md#定時のrunでagyを使う)） |
 | `instanceType` | `standard-1` | [コンテナの大きさ](https://developers.cloudflare.com/containers/pricing/) |
 | `disabled` | `false` | `true`にすると起動を断り、動いているコンテナも止めます |
 | `names.bucket`、`names.container`、`names.sandboxClass` | `name`から決まる | すでに別の名前で作ったものに合わせるときだけ使います。導入した後は変えないでください。`names.sandboxClass`が無いときは、`bun run setup`が書き足します。後の版で既定が変わっても、クラスの名前が変わらないようにするためです |
@@ -398,7 +400,7 @@ claude mcp add --transport http action https://<自分のホスト>/api/mcp \
 - **コンテナの中にある値は、中で動くAIから読めます。** repoごとの環境変数の値と、コンテナの中で自分でログインしたときの情報が、これに当たります。CodexとAntigravity CLI（agy）のログインの情報も、コンテナの中のファイルに置かれます。actionはClaude Codeがそのファイルを読むのを止めますが、コマンドを見るだけなので、APIのrunで信用できないissueを読むClaude Codeからも読めます。Codexとagyは、どんなコマンドでも読めます
 - **Codexとagyの会話に付く歯止めは、Claude Codeより少なくなります。** どちらも、Claude Codeと同じく、どんなコマンドも実行できます。付くのはgitのhookと、`gh`と`git`と`t3`のラッパーです。既定のブランチへのpush、force push、ブランチの削除、hookを飛ばすpush（`git push --no-verify`など）、`gh`でのPRのマージとトークンの表示、`t3`でのセッションやpairingのトークンの作成（`t3 auth session issue`や`t3 pair`）とサーバーの起動（このトークンは、画面と同じようにT3 Codeのサーバーを動かせます）を止めます。`t3`のラッパーは、`t3 thread`や`t3 project`のように作業に要る命令と、読むだけの命令だけ通します。Codexの会話では、T3 Codeの道具でPRをマージする操作も止めます。道具を使う前の検査、外部のMCPのサーバ、repoごとの環境変数の読み込み、チャットからのrepoの選択は、Claude Codeだけのものです。Cloudflareの上で確かめたのは、T3 Codeの権限がFull accessの会話と、CodexのSupervisedの会話で承認したコマンドです。CodexのAutoとAuto-accept editsは、手元のDockerだけで確かめました。agyのFull access以外では確かめていません
 - **hookとラッパーには回り道があります。** 本物の`git`、`gh`、`t3`のバイナリを直に呼ぶと、ラッパーを通りません。gitが自分で起こすシェル（`git rebase --exec`など）の中の`git`も同じです。`t3 auth session issue`は、`~/.t3/userdata/secrets/`の下のローカルの鍵で署名します。この鍵はコンテナの中のどのプロセスも読めるので、AIはCLIを通さずにトークンを作ることもできます。agyでは、T3 Codeの道具でPRをマージする操作を、actionは止めません。使うリポジトリには、GitHubのブランチの保護かrulesetを付けてください。ただし、T3 Codeのセッションのトークンでできること（スレッドの起動やterminal）は、GitHubの外なので、これでは止まりません
-- Codexとagyは、T3 Codeの画面の会話だけで使います。API、ラベル、MCPから頼むrunは、Claude Codeで動きます
+- Codexとagyは、T3 Codeの画面の会話で使います。API、ラベル、MCPから頼むissueとPRのrunは、Claude Codeで動きます。例外は、`action.config.json`の`agy.tasks`で許した定時のtaskで、agyを呼べます。そのtaskのコードはagyのログインを読めるので、既定のブランチに書ける人を信用できるリポジトリだけを許してください
 - 認証情報とrepoごとの環境変数は、マスター鍵で暗号化してから保存します。退避は、それぞれ別の鍵で暗号化します。あなたのCloudflareアカウントにWorkerをデプロイできる人は、どちらも取り出せます
 - `~/.config/action/`は秘密として扱ってください。マスター鍵とデプロイ用のトークンが入っています
 - 許可したメールの受信箱を読める人は、誰でもログインできます

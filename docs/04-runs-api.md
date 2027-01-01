@@ -217,6 +217,7 @@ Access の2つのヘッダは、上の「呼び方」と同じく付ける。`ta
 | `claude` | 真偽 | 省くと `false`。`true` の task だけに Claude の目印と `NODE_EXTRA_CA_CERTS` を渡す |
 | `isolated` | 真偽 | 省くと `false`。`true` の task は、GitHub に書けず、秘密を置かない専用のコンテナで走らせる（下の「隔離した task」）。`env` に名前を書いた task では使えない |
 | `status` | 真偽 | 省くと `false`。`true` の task だけが、呼び手の `sha` の commit に結果を書く（下の「結果を commit に書く」） |
+| `agy` | 真偽 | 省くと `false`。`true` の task は、持ち主の agy のログインがあるリポジトリ専用のコンテナで走る。`action.config.json` の `agy.tasks` にこの repo と task が無ければ 403 `agy_not_allowed` で断る。`isolated` と一緒には使えない（[docs/09](09-codex-agy.md#定時のrunでagyを使う)） |
 
 - 知らないキーが1つでもあれば、そのファイルの全部の task を不可にする
 - `HOME` と `PATH` は常に渡す

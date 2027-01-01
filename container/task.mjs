@@ -11,6 +11,7 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, chmodSync, statSync, writeFileSync } from "node:fs";
 import { constants } from "node:os";
 import { fileURLToPath } from "node:url";
+import { agyGeminiDir } from "./agy-login.mjs";
 import { repoGit } from "./repo-git.mjs";
 
 const RUN = process.env.AGENT_CLOUD_RUN ?? "/tmp/agent-cloud";
@@ -20,7 +21,7 @@ const SELF = fileURLToPath(import.meta.url);
 const RUN_ID = /^r_[a-z0-9]{6,20}$/;
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const COMMIT = /^[0-9a-f]{40}$/;
-const KEYS = new Set(["repo", "commit", "cwd", "argv", "timeoutSec", "env", "redact"]);
+const KEYS = new Set(["repo", "commit", "cwd", "argv", "timeoutSec", "env", "redact", "agy"]);
 const MAX_ARGV = 32;
 const MAX_ENV = 100;
 const MAX_VALUE = 32 * 1024;
@@ -56,7 +57,7 @@ function parseTask(raw) {
   }
   if (!t || typeof t !== "object" || Array.isArray(t)) throw new Fail("ACTION_TASK must be a JSON object");
   if (Object.keys(t).some((k) => !KEYS.has(k))) throw new Fail("ACTION_TASK has an unknown key");
-  const { repo, commit, cwd = ".", argv, timeoutSec, env = {}, redact = null } = t;
+  const { repo, commit, cwd = ".", argv, timeoutSec, env = {}, redact = null, agy = false } = t;
   if (typeof repo !== "string" || !repo.startsWith("/") || repo.includes("\0")) throw new Fail("repo must be an absolute path");
   if (typeof commit !== "string" || !COMMIT.test(commit)) throw new Fail("commit must be 40 lowercase hex digits");
   if (typeof cwd !== "string" || !cwd || cwd.startsWith("/") || cwd.includes("\0") || cwd.split("/").includes("..")) throw new Fail("cwd must be a relative path without ..");
@@ -72,7 +73,8 @@ function parseTask(raw) {
     if (typeof v !== "string" || v.includes("\0") || Buffer.byteLength(v) > MAX_VALUE) throw new Fail("an env value must be a string without NUL, at most 32KiB");
   }
   if (redact !== null && (!Array.isArray(redact) || redact.length > MAX_ENV || !redact.every((n) => typeof n === "string" && NAME.test(n)))) throw new Fail("redact must be a list of env names");
-  return { repo, commit, cwd, argv, timeoutSec, env, redact };
+  if (typeof agy !== "boolean") throw new Fail("agy must be true or false");
+  return { repo, commit, cwd, argv, timeoutSec, env, redact, agy };
 }
 
 function repoOf(repo) {
@@ -107,7 +109,7 @@ function writeState(at, s) {
 }
 
 /** lost は、命令を始めた後に監督がいなくなり、終わり方が分からないまま組を止めたこと */
-const EMPTY = { state: "missing", exitCode: null, signal: null, timedOut: false, stopped: false, lost: false, spawnError: null, bytes: 0, tail: "", startedAt: null, endedAt: null };
+const EMPTY = { state: "missing", exitCode: null, signal: null, timedOut: false, stopped: false, lost: false, signedOut: false, spawnError: null, bytes: 0, tail: "", startedAt: null, endedAt: null };
 const view = (s) => (s ? Object.fromEntries(Object.keys(EMPTY).map((k) => [k, s[k] ?? EMPTY[k]])) : { ...EMPTY });
 
 /** 書き換えられないディレクトリが残っても消せるよう、消せなければ自分の持ち物の権限を足してからもう一度消す */
@@ -232,6 +234,11 @@ function start(run) {
       throw new Fail("could not check out the commit");
     }
     cwdIn(at, task.cwd);
+    // ログインが無ければ命令を起こさない。起こすと、agy の前の処理（投稿の準備など）だけが進む
+    if (task.agy && !agyGeminiDir(HOME)) {
+      writeState(at, { ...EMPTY, state: "done", signedOut: true, startedAt: Date.now(), endedAt: Date.now() });
+      return { started: true };
+    }
     writeState(at, { ...EMPTY, state: "running", startedAt: Date.now(), child: null });
     const sup = spawn(process.execPath, [SELF, "supervise", run], { detached: true, stdio: "ignore", cwd: "/", env: { ...process.env, ACTION_TASK: raw } });
     if (!sup.pid) throw new Fail("could not start the supervisor");
@@ -369,6 +376,7 @@ async function supervise(run) {
   } catch {
     return;
   }
+  const mark = `${at}/agy-signed-out`;
   const finish = (s) => writeState(at, { ...base, ...s, state: "done", stopped: stopped || existsSync(`${at}/stop`), endedAt: Date.now() });
   let task;
   let cwd;
@@ -395,7 +403,7 @@ async function supervise(run) {
 
   const ended = await new Promise((resolve) => {
     try {
-      child = spawn(task.argv[0], task.argv.slice(1), { cwd, env: { HOME, PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin", ...task.env }, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+      child = spawn(task.argv[0], task.argv.slice(1), { cwd, env: { HOME, PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin", ...(task.agy ? { ACTION_AGY_MARK: mark } : {}), ...task.env }, detached: true, stdio: ["ignore", "pipe", "pipe"] });
     } catch (e) {
       return resolve({ error: e });
     }
@@ -437,7 +445,7 @@ async function supervise(run) {
   child.stderr.destroy();
   const signo = ended.signal ? constants.signals[ended.signal] : null;
   const exitCode = ended.code ?? (signo ? 128 + signo : null);
-  writeState(at, { ...base, startedAt, child: child.pid, ...snapshot(true), state: "done", exitCode, signal: ended.signal ?? null, stopped: stopped || existsSync(`${at}/stop`), endedAt: ended.at });
+  writeState(at, { ...base, startedAt, child: child.pid, ...snapshot(true), state: "done", exitCode, signal: ended.signal ?? null, signedOut: existsSync(mark), stopped: stopped || existsSync(`${at}/stop`), endedAt: ended.at });
 }
 
 const [cmd, run] = process.argv.slice(2);
