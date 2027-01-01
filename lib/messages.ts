@@ -188,6 +188,16 @@ const ERRORS = {
     "{max} changes are already waiting for approval. Approve or dismiss them on the action page first",
     "承認を待つ変更が、もう{max}件あります。先に action の画面で承認するか、やめてください",
   ],
+  agy_not_allowed: [
+    "This action app does not allow {repo} to use the agy sign-in for this task. Add it to agy.tasks in action.config.json and deploy again",
+    "この action は、{repo} のこの task が agy のログインを使うことを許していません。action.config.json の agy.tasks に足して、デプロイし直してください",
+  ],
+  agy_signed_out: [
+    "agy is not signed in or its sign-in has expired. Open the agy sign-in container on the action page, sign in, and start the task again",
+    "agy がログインしていないか、ログインが切れています。action の画面で agy のログインのコンテナを開いてログインし、task をもう一度始めてください",
+  ],
+  agy_open_from_page: ["Open the agy sign-in container from its section on the action page", "agy のログインのコンテナは、action の画面の agy の欄から開いてください"],
+  agy_busy: ["A task that uses agy is waiting or running in this repository. Try again after it ends", "このリポジトリの agy を使う task が、待っているか動いています。終わってから試してください"],
   settings_chat_container_limit: [
     "Up to {max} containers can run at once, and {running} are running. Wait until one stops after a while without use, press Save and stop on this page to stop them all, or raise limits.containers, then try again",
     "同時に動かせるコンテナは{max}台までで、いまは{running}台が動いています。使われていない台がしばらくして止まるのを待つか、この画面の「保存して止める」で全部を止めるか、limits.containers を上げてから、もう一度押してください",
@@ -351,7 +361,7 @@ const ERRORS = {
   stopped_by_user: ["Stopped from the page", "画面から止めました"],
   stopped_key_changed: ["Stopped because the credentials changed", "認証の情報が変わったので止めました"],
   stopped_lost: ["The container stopped unexpectedly", "コンテナが途中で止まりました"],
-  stopped_run_ended: ["Stopped because its isolated run ended", "隔離した run が終わったので止めました"],
+  stopped_run_ended: ["Stopped because its run ended", "run が終わったので止めました"],
   stopped_env_conflict: ["Stopped because another container uses the same T3 Code environment id", "同じ T3 Code の environment id を別のコンテナが使っているので止めました"],
   stopped_boot_failed: ["The container could not start", "コンテナの起動に失敗しました"],
 
@@ -404,6 +414,11 @@ const HTML = {
   ],
   chat_open: ["Open the settings chat", "設定のチャットを開く"],
   chat_changes: ["Changes waiting for your approval", "承認を待つ変更"],
+  agy_title: ["agy sign-in for tasks", "task が使う agy のログイン"],
+  agy_note: [
+    "Tasks allowed in action.config.json run agy with a Google sign-in you put in a container of their repository. Open the container, sign in from Providers in the T3 Code settings (Antigravity), then press Save and stop. Code in the allowed task can read the sign-in.",
+    "action.config.json で許した task は、そのリポジトリの専用のコンテナに入れた Google のログインで agy を動かします。コンテナを開き、T3 Code の設定の Providers（Antigravity）で Sign in してから、「保存して止める」を押してください。許した task の中のコードは、このログインを読めます。",
+  ],
   history: ["History", "履歴"],
   history_note: [
     "You can see the list while action is stopped. Press a session to open it. action starts first if needed.",
@@ -671,7 +686,7 @@ const SCRIPT = {
   reason_lost: ["The container stopped unexpectedly", "コンテナが途中で止まりました"],
   "reason_boot-failed": ["Could not start", "起動に失敗しました"],
   "reason_env-conflict": ["Stopped because another container uses the same T3 Code environment id", "同じ T3 Code の environment id を別のコンテナが使っているので止めました"],
-  "reason_run-ended": ["Stopped because its isolated run ended", "隔離した run が終わったので止めました"],
+  "reason_run-ended": ["Stopped because its run ended", "run が終わったので止めました"],
   "kind_api-key": ["API key", "API キー"],
   "kind_setup-token": ["Setup token", "setup-token"],
   "kind_fine-grained": ["fine-grained", "fine-grained"],
@@ -685,6 +700,10 @@ const SCRIPT = {
   chat_starting: ["Starting the container for the settings chat. The chat opens when it is ready", "設定のチャットのコンテナを起こしています。起きたら開きます"],
   chat_stopped: ["The container for the settings chat stopped before it was ready. Press the button again in a few minutes", "設定のチャットのコンテナが、起きる前に止まりました。数分待ってから、もう一度押してください"],
   chat_slow: ["It is taking a long time. Reload this page and press the button again", "時間がかかっています。このページを読み込み直して、もう一度押してください"],
+  agy_open: ["Open the sign-in container", "ログインのコンテナを開く"],
+  stop_label: ["Save and stop", "保存して止める"],
+  agy_starting: ["Starting the container. It opens when it is ready", "コンテナを起こしています。起きたら開きます"],
+  agy_stopped: ["The container stopped before it was ready. Press the button again in a few minutes", "コンテナが、起きる前に止まりました。数分待ってから、もう一度押してください"],
   change_limits: ["Container limits", "コンテナの上限"],
   change_model: ["Default model", "既定のモデル"],
   change_mcp_tools: ["Allowed tools of an MCP server", "MCP のサーバの道具の許可"],

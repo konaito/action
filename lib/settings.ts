@@ -1,6 +1,7 @@
 // 導入ごとに違う値（action.config.json）を読み、Void の設定に直す。値の例は action.config.example.json。
 // このファイルに特定の人の値を書かない（test/no-private-values.test.ts が見る）
 import type { defineConfig } from "void/config";
+import { AGY_TASK } from "./agy";
 import { MIN_CONTAINERS } from "./limits";
 
 export type Settings = {
@@ -19,11 +20,13 @@ export type Settings = {
   instanceType?: string;
   /** true にして出すと、起動を断り、動いているコンテナも止める */
   disabled?: boolean;
+  /** 定時の run で agy を本人のログインで使ってよい task。"owner/repo:task" の並び（docs/09） */
+  agy?: { tasks: string[] };
   /** 既定と違う名前を使うときだけ書く */
   names?: { bucket?: string; container?: string; sandboxClass?: string };
 };
 
-const KEYS = ["name", "accountId", "domain", "workersSubdomain", "access", "limits", "instanceType", "disabled", "names"];
+const KEYS = ["name", "accountId", "domain", "workersSubdomain", "access", "limits", "instanceType", "disabled", "names", "agy"];
 export const TEAM_DOMAIN = /^https:\/\/[a-z0-9-]+\.cloudflareaccess\.com$/;
 export const AUD = /^[0-9a-f]{64}$/;
 const HOST = /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/;
@@ -57,6 +60,10 @@ export function parseSettings(input: unknown): Settings {
   }
   if (s.instanceType !== undefined && !INSTANCE_TYPES.includes(s.instanceType)) fail(`instanceType must be one of ${INSTANCE_TYPES.join(", ")}`);
   if (s.disabled !== undefined && typeof s.disabled !== "boolean") fail("disabled must be true or false");
+  if (s.agy !== undefined) {
+    for (const k of Object.keys(s.agy ?? {})) if (k !== "tasks") fail(`unknown key "agy.${k}"`);
+    if (!Array.isArray(s.agy?.tasks) || !s.agy.tasks.every((t) => typeof t === "string" && AGY_TASK.test(t))) fail('agy.tasks must be a list of "owner/repo:task"');
+  }
   for (const k of Object.keys(s.names ?? {})) if (!["bucket", "container", "sandboxClass"].includes(k)) fail(`unknown key "names.${k}"`);
   return s;
 }
@@ -104,6 +111,8 @@ export function voidConfig(s: Settings): Parameters<typeof defineConfig>[0] {
         MAX_PARALLEL_RUNS: String(s.limits?.parallelRuns ?? 2),
         MAX_RUN_MINUTES: String(s.limits?.runMinutes ?? 30),
         MAX_CONTAINERS: String(s.limits?.containers ?? MIN_CONTAINERS),
+        // 本人の agy のログインを使ってよい task（docs/09）。空なら、どの task も使えない
+        AGY_TASKS: s.agy?.tasks.join(",") ?? "",
         // 画面に出す大きさ。起動のときには選べない（Void の生成するクラスに固定される）
         INSTANCE_TYPE: s.instanceType ?? "standard-1",
         // "1" なら、起動を断り、動いているコンテナも次の alarm で止める

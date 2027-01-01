@@ -171,14 +171,14 @@ const TASK_ENV = /^[A-Z_][A-Z0-9_]*$/;
 /** 命令には ACTION_TASK_INPUT で渡す。改行と制御文字は受けない */
 const INPUT = /^[\x20-\x7e]{1,256}$/;
 const SHA = /^[0-9a-f]{40}$/i;
-const TASK_KEYS = ["command", "cwd", "timeoutMinutes", "env", "claude", "isolated", "status"];
+const TASK_KEYS = ["command", "cwd", "timeoutMinutes", "env", "claude", "isolated", "status", "agy"];
 const TASKS_FILE_BYTES = 64 * 1024;
 const MAX_TASKS = 50;
 const MAX_ARGS = 32;
 const MAX_ARG_CHARS = 4_096;
 const MAX_TASK_ENV = 50;
 /** 命令に常に渡す HOME と PATH のほかに渡す、tasks.json の1件 */
-export type TaskSpec = { command: string[]; cwd: string; timeoutMinutes: number; env: string[]; claude: boolean; isolated?: true; status?: true };
+export type TaskSpec = { command: string[]; cwd: string; timeoutMinutes: number; env: string[]; claude: boolean; isolated?: true; status?: true; agy?: true };
 
 /** task は issue、url、pr、text、new、model と一緒に使えない。名前の形が違えば、その名前の task は無いので task_not_found にする */
 function parseTaskRequest(b: Record<string, unknown>, defaultRepo: string | null): TaskRequest | { error: Msg } {
@@ -216,8 +216,10 @@ function parseTask(name: string, t: unknown, maxMinutes: number): TaskSpec | str
   if (t.claude !== undefined && typeof t.claude !== "boolean") return `claude of ${name} must be true or false`;
   if (t.isolated !== undefined && typeof t.isolated !== "boolean") return `isolated of ${name} must be true or false`;
   if (t.isolated && env.length) return `env of ${name} cannot be used with isolated, because an isolated container gets no repository environment variables`;
+  if (t.agy !== undefined && typeof t.agy !== "boolean") return `agy of ${name} must be true or false`;
+  if (t.agy && t.isolated) return `agy of ${name} cannot be used with isolated, because the agy sign-in is kept in a container of its own`;
   if (t.status !== undefined && typeof t.status !== "boolean") return `status of ${name} must be true or false`;
-  return { command: c as string[], cwd, timeoutMinutes: minutes, env: [...new Set(env as string[])], claude: t.claude === true, ...(t.isolated ? { isolated: true as const } : {}), ...(t.status ? { status: true as const } : {}) };
+  return { command: c as string[], cwd, timeoutMinutes: minutes, env: [...new Set(env as string[])], claude: t.claude === true, ...(t.isolated ? { isolated: true as const } : {}), ...(t.status ? { status: true as const } : {}), ...(t.agy ? { agy: true as const } : {}) };
 }
 
 /** .action/tasks.json を読む。決まりに合わなければ、ファイルの全部の task を不可にし、理由を1つ返す。maxMinutes は1件の時間の上限 */

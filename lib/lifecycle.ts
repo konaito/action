@@ -11,6 +11,7 @@
 //   - 止める指示は、起動の途中でも止めている途中でも受け、忘れない（#48、docs/10-containers.md の「止める指示」）
 //   - API の run（lib/runs.ts）が動いている間は、ターンが動いているのと同じに扱う。run だけが起こしたコンテナは、
 //     run が全部終わってターンも無ければ3分で止める。run のための alarm は足さず、同じ1分ごとの alarm で進める
+import { isAgyUnit } from "./agy";
 import { Backups, type Backup } from "./backup";
 import { checkpointDue } from "./checkpoint";
 import { applyClaudeConfig, saveClaudeConfig, type ClaudeConfig } from "./claude-config";
@@ -423,7 +424,8 @@ export class Lifecycle {
 
   /** 会話の中身の写し（#94）で、次に見る時刻。environmentId を控えていない台は写さないので undefined */
   private async copySince(): Promise<string | undefined> {
-    if (!(await this.session())?.environment) return undefined;
+    // agy の台の会話は写さない。repo のコードが動いた台が作る記録である
+    if (isAgyUnit(this.unit?.id) || !(await this.session())?.environment) return undefined;
     return (await this.kv.get<CopyState>("transcripts"))?.through ?? "";
   }
   /** 動いた会話の中身を R2 に写す（docs/05 の「会話の中身の写し」）。見回りと停止を止めないよう、投げない */
