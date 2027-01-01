@@ -66,9 +66,11 @@ const CONNECTION_CODES = `api_token_ambiguous mcp_entry_name_taken mcp_entry_url
 
 // 履歴の会話、つなぎ、変更の案
 const HISTORY_CODES = `history_open_failed link_target_required`;
+// run の台の退避を消した後
+const RETENTION_CODES = `run_backup_removed`;
 
 test("API の code は変わらない", () => {
-  const codes = [CODES, CONTAINER_CODES, SETTING_CODES, KEY_CODES, CONNECTION_CODES, HISTORY_CODES].join(" ");
+  const codes = [CODES, CONTAINER_CODES, SETTING_CODES, KEY_CODES, CONNECTION_CODES, HISTORY_CODES, RETENTION_CODES].join(" ");
   expect(Object.keys(TABLES.ERRORS).sort()).toEqual(codes.split(/\s+/).filter(Boolean).sort());
   for (const k of Object.keys(TABLES.ERRORS)) expect(k).toMatch(/^[a-z0-9_]+$/);
 });
