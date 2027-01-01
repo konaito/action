@@ -1,7 +1,7 @@
 // コンテナの agy の台本（action-agy.mjs、task.mjs の agy、state.mjs save --agy-login）を、偽の agy で流す（docs/09）
 import { afterAll, expect, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -56,6 +56,21 @@ test("返事が空の終了コード0は失敗にする。時間の上限を過�
   const r = agy(place(true), "exec sleep 60", ["-p", "hi"], { ACTION_AGY_TIMEOUT: "1" });
   expect(r.code).toBe(124);
   expect(agy(place(true), "echo partial; exit 3")).toMatchObject({ code: 3, out: "partial\n" });
+});
+
+test("agy が残した子が出力をつかんでいても、時間の上限で終わる", () => {
+  const r = agy(place(true), "sleep 40", ["-p", "hi"], { ACTION_AGY_TIMEOUT: "1" });
+  expect(r.code).toBe(124);
+  expect(r.ms).toBeLessThan(20_000);
+}, 60_000);
+
+test("ログインの置き場が2つあれば、新しく書かれた方を使う", () => {
+  const at = place(true);
+  const other = join(at.home, TOKEN.replace("antigravity/antigravity/", "antigravity/antigravity_2/"));
+  mkdirSync(join(other, ".."), { recursive: true });
+  writeFileSync(other, "fake-token");
+  utimesSync(join(at.home, TOKEN), new Date("2020-01-01"), new Date("2020-01-01"));
+  expect(agy(at, "echo OK").argv()).toContain("providers/antigravity/antigravity_2 ");
 });
 
 test("ログインや置き場を変えうる命令と指定は受けない", () => {

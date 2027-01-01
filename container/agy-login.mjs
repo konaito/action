@@ -21,7 +21,8 @@ function instances(home) {
     return readdirSync(`${home}/${AGY_PROVIDERS}`)
       .sort()
       .map((id) => `${AGY_PROVIDERS}/${id}`)
-      .filter((dir) => plain(home, `${dir}/${AGY_TOKEN}`));
+      .filter((dir) => plain(home, `${dir}/${AGY_TOKEN}`))
+      .sort((a, b) => lstatSync(`${home}/${b}/${AGY_TOKEN}`).mtimeMs - lstatSync(`${home}/${a}/${AGY_TOKEN}`).mtimeMs);
   } catch {
     return [];
   }

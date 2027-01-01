@@ -39,6 +39,12 @@ const out = [];
 const err = [];
 let size = 0;
 let why = null;
+// agy が残した子が出力をつかんでいると close が来ないので、agy が終わったら少し待って読むのをやめる
+const release = () =>
+  setTimeout(() => {
+    child.stdout.destroy();
+    child.stderr.destroy();
+  }, 2000).unref();
 const end = (reason) => {
   why ??= reason;
   child.kill("SIGKILL");
@@ -57,7 +63,10 @@ child.on("error", () => {
   say("could not start agy");
   process.exit(127);
 });
-child.on("exit", () => clearTimeout(limit));
+child.on("exit", () => {
+  clearTimeout(limit);
+  release();
+});
 child.on("close", (code) => {
   // 認証の出力は、ログインの URL を含むので出さない
   if (why === "auth") signedOut();

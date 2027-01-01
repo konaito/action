@@ -9,8 +9,11 @@ update-ca-certificates >/dev/null 2>&1
 node /check/agy-fake-google.mjs &
 sleep 2
 REPO=/home/node/work/example/app
-su node -s /bin/bash -c "git init -q $REPO && cd $REPO && echo x > keep && git add -A && git -c user.name=t -c user.email=t@example.com commit -qm init"
-COMMIT=$(su node -s /bin/bash -c "git -C $REPO rev-parse HEAD")
+repo() {
+  su node -s /bin/bash -c "git init -q $REPO && cd $REPO && echo x > keep && git add -A && git -c user.name=t -c user.email=t@example.com commit -qm init"
+  COMMIT=$(su node -s /bin/bash -c "git -C $REPO rev-parse HEAD")
+}
+repo
 
 bad=0
 check() { if [ "$2" = "$3" ]; then echo "ok: $1"; else echo "FAIL: $1 (want $2, got $3)"; bad=1; fi; }
@@ -44,6 +47,27 @@ task start r_signedin01 >/dev/null
 SEEN=$(finished r_signedin01)
 has "a headless run calls the API with the token of that sign-in" "daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist auth=Bearer FAKEACCESS" "$(cat /tmp/fake.log)"
 has "and is not treated as signed out" '"signedOut":false' "$SEEN"
+
+export AGENT_CLOUD_BACKUP_KEY
+AGENT_CLOUD_BACKUP_KEY=$(head -c 32 /dev/urandom | base64)
+SAVED=$(su node -s /bin/bash -w AGENT_CLOUD_BACKUP_KEY -c "node /opt/agent-cloud/state.mjs save --agy-login")
+has "the sign-in is saved on its own" '"login":true' "$SAVED"
+rm -rf /home/node/.t3
+su node -s /bin/bash -w AGENT_CLOUD_BACKUP_KEY -c "cp /tmp/agent-cloud/save.bin /tmp/agent-cloud/restore.bin && node /opt/agent-cloud/state.mjs restore" >/dev/null
+check "restoring it brings the token back, mode 600" 600 "$(stat -c %a $G/antigravity-acp/antigravity-oauth-token 2>/dev/null)"
+repo
+rm -rf /tmp/agent-cloud/tasks
+: >/tmp/fake.log
+task start r_restored01 >/dev/null
+SEEN=$(finished r_restored01)
+has "a headless run after the restore calls the API with it" "daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist auth=Bearer FAKEACCESS" "$(cat /tmp/fake.log)"
+
+touch /tmp/hang
+T0=$(date +%s)
+su node -s /bin/bash -c "cd $REPO && HOME=/home/node ACTION_AGY_TIMEOUT=5 action-agy -p 'say ok'" >/dev/null 2>&1
+check "the time limit of action-agy stops the real agy" 124 $?
+check "within 60 seconds" yes "$([ $(($(date +%s) - T0)) -lt 60 ] && echo yes || echo no)"
+rm /tmp/hang
 
 rm -rf /tmp/agent-cloud/tasks
 : >/tmp/fake.log

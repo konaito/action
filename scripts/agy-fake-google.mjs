@@ -1,4 +1,4 @@
-// scripts/agy-login-inside.sh が使う、偽の Google の宛先。出すのは偽の値だけ。/tmp/deny があると、トークンの更新を断る
+// scripts/agy-login-inside.sh が使う、偽の Google の宛先。出すのは偽の値だけ。/tmp/deny があるとトークンの更新を断り、/tmp/hang があると答えない
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import https from "node:https";
 
@@ -7,6 +7,7 @@ https
   .createServer({ key: readFileSync("/tmp/k.pem"), cert: readFileSync("/tmp/c.pem") }, (req, res) => {
     req.resume();
     req.on("end", () => {
+      if (existsSync("/tmp/hang")) return;
       const path = req.url.split("?")[0];
       appendFileSync("/tmp/fake.log", `${req.method} ${req.headers.host}${path} auth=${(req.headers.authorization ?? "").slice(0, 24)}\n`);
       res.setHeader("content-type", "application/json");
