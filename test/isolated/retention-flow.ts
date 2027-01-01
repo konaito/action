@@ -44,7 +44,7 @@ beforeEach(() => reset({ MAX_CONTAINERS: "2", MAX_CONTAINER_HOURS_PER_MONTH: "40
 
 test("日数を過ぎた run の台は、控えと R2 の両方から消える。ほかの台の退避と、退避でないものは残る", async () => {
   const old = await finished(34);
-  const others = ["main", "link-a", "agy-a", "iso-a", "settings"].map((id) => {
+  const others = ["main", "chat-a", "agy-a", "iso-a", "settings"].map((id) => {
     forgotten(id);
     return objects(id)[0]!;
   });
@@ -57,7 +57,15 @@ test("日数を過ぎた run の台は、控えと R2 の両方から消える�
   expect([objects(old.container!), record(old.container!), mark(old.container!)]).toEqual([[], [], "removed"]);
   expect(stored<string[]>("removingBackups", `container:${old.container}`)).toBeUndefined();
   for (const key of [...others, "workspaces/main/parked/a.bin", "claude-config/a.bin", "transcripts/a/b.json"]) expect(bucket.has(key), key).toBe(true);
-  for (const id of ["main", "link-a", "agy-a", "iso-a", "settings"]) expect(record(id)).toHaveLength(1);
+  for (const id of ["main", "chat-a", "agy-a", "iso-a", "settings"]) expect(record(id)).toHaveLength(1);
+});
+
+test("run の台でない台は、頼まれても退避を消さない", async () => {
+  for (const id of ["agy-a", "chat-a", "settings"]) {
+    forgotten(id);
+    await expect(node(`container:${id}`).unitRemoveBackups!(clock() + DAY)).rejects.toThrow("not a run unit");
+    expect([objects(id).length, record(id)!.length]).toEqual([1, 1]);
+  }
 });
 
 test("控えに無い取り残しと、別の台の名前の控えは消さない", async () => {

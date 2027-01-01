@@ -15,6 +15,7 @@ import { readLimits, type Limits, type StopReason } from "./limits";
 import { msg, textOf, type Text } from "./messages";
 import { message } from "./redact";
 import type { RepoDone, RepoWork } from "./repo-job";
+import { isRunUnit } from "./runs";
 import { remoteRunLedger, RunDriver, t3Unauthorized, type RunLedger } from "./run-driver";
 import { isT3Providers } from "./t3-settings";
 
@@ -463,7 +464,10 @@ export class UnitHost {
   }
   /** 一度も起きていない台には控えが無い */
   async removeBackups(before: number): Promise<Removed> {
-    return (await this.unit())?.life.removeBackups(before) ?? { removed: true, objects: 0 };
+    const box = await this.unit();
+    if (!box) return { removed: true, objects: 0 };
+    if (!isRunUnit(box.id)) throw new Error(`not a run unit: ${box.id}`);
+    return box.life.removeBackups(before);
   }
   async linkReady(): Promise<void> {
     await (await this.unit())?.linkReady();
