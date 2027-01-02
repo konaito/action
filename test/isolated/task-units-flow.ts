@@ -241,6 +241,44 @@ test("値は、出力の末尾を伏せたもののほか、run の記録、ロ�
   expect(JSON.stringify({ stores: everyStore(), logs })).not.toContain("MARK");
 });
 
+// ---- 失敗の記録（#161）
+
+const failedLines = (id: string) => logs.filter((l) => l.startsWith('{"workspace":"run-failed"')).map((l) => JSON.parse(l)).filter((l) => l.run === id);
+
+test("run-failed の記録に task 名と終了コードと失敗の種類を出し、出力と input と環境変数の値は出さない。終了コードが無ければ項目を出さない", async () => {
+  await setup({ MAX_CONTAINERS: "3" });
+  const base = (run: string) => ({ workspace: "run-failed", run, task: "report" });
+  for (const [how, expected] of [
+    [{ exitCode: 3 }, { kind: "exit", exitCode: 3 }],
+    [{ exitCode: 143, timedOut: true }, { kind: "timeout", exitCode: 143 }],
+    [{ exitCode: null, spawnError: `spawn MARKOUT ENOENT ${VALUE}` }, { kind: "internal" }],
+  ] as const) {
+    const id = (await api.createRun({ repo: "octo/app", task: "report", input: "MARK-input", source: null }, "t_1", null)).run!.id;
+    endTask(await launched(id), { ...how, tail: `MARKOUT ${VALUE}\n` });
+    await ended(id);
+    expect(failedLines(id)).toStrictEqual([{ ...base(id), ...expected }]);
+  }
+  expect(logs.join("\n")).not.toContain("MARK");
+});
+
+test("隔離した run の run-failed にも、task 名と終了コードだけを足す", async () => {
+  await setup({ MAX_CONTAINERS: "3" }, CHECK);
+  const id = (await judge(SHA, "check", INPUT)).run!.id;
+  endTask(await launched(id), { exitCode: 2, tail: `MARKOUT ${INPUT}\n` });
+  await ended(id);
+  expect(failedLines(id)).toStrictEqual([{ workspace: "run-failed", run: id, kind: "exit", task: "check", exitCode: 2 }]);
+  expect(logs.join("\n")).not.toContain("MARK");
+});
+
+test("task でない run の run-failed には、task 名も終了コードも出さない", async () => {
+  await setup();
+  const { id } = await post();
+  await until("the issue run runs", () => run(id).state === "running");
+  endTurn(threadOf(run(id)), { status: "failed", failure: "You've hit your limit" });
+  await until("the issue run fails", () => run(id).state === "failed");
+  expect(failedLines(id)).toStrictEqual([{ workspace: "run-failed", run: id, kind: "limit" }]);
+});
+
 // ---- 呼び手が1回だけ渡す input（#135）
 
 const INPUT = "MARK-input-$(id)-0123";

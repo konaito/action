@@ -2278,7 +2278,8 @@ class WorkspaceObject extends DurableObject<Env> {
     await this.statusDue(r);
     await this.linkSession(r).catch((e) => console.error(`history: ${message(e)}`));
     // 歯止めのファイルは消さない。終わった後に人や API がそのスレッドで続きを頼んでも、run のスレッドとして扱うため
-    await this.note(`run-${state}`, { run: r.id, ...(error ? { kind: error.kind } : {}), ...(r.prNumber ? { pr: r.prNumber } : {}) });
+    const failed = state === "failed" ? { ...(r.task ? { task: r.task } : {}), ...(typeof r.exitCode === "number" ? { exitCode: r.exitCode } : {}) } : {};
+    await this.note(`run-${state}`, { run: r.id, ...(error ? { kind: error.kind } : {}), ...failed, ...(r.prNumber ? { pr: r.prNumber } : {}) });
     this.ctx.waitUntil(this.dispatchRuns());
   }
 
